@@ -8,12 +8,17 @@ VPetTool 全局配置（单一事实来源）。
 修改本文件即可适配不同分辨率 / 主题 / 版本的 VPet，无需改动业务逻辑。
 """
 import os
+import sys
 
 # ---------------------------------------------------------------------------
 # 路径
 # ---------------------------------------------------------------------------
-# 项目根目录（config.py 所在目录）
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# 项目根目录：PyInstaller 打包（单文件）后资源被解压到 sys._MEIPASS，
+# 否则使用脚本所在目录。这样源码运行与打包后的 EXE 都能正确找到 resources。
+if getattr(sys, "frozen", False):
+    BASE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # 图像资源目录
 RES_DIR = os.path.join(BASE_DIR, "resources")
 DRUGS_DIR = os.path.join(RES_DIR, "drugs")
