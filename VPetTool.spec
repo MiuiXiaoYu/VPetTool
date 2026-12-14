@@ -13,8 +13,9 @@ import os
 
 from PyInstaller.utils.hooks import collect_all
 
-# spec 所在目录即项目根目录（PyInstaller 运行时注入 SPECPATH）
-ROOT = os.path.dirname(os.path.abspath(SPECPATH))
+# spec 所在目录即项目根目录。SPECPATH 是 PyInstaller 注入的「spec 文件所在目录」的
+# 绝对路径，本身就是目录，直接用即可（切勿再套一层 dirname，会少一级目录）。
+ROOT = os.path.abspath(SPECPATH)
 
 # 图像资源（药品图标 + 商店导航图标）
 datas = [
