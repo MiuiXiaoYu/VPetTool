@@ -1,0 +1,6 @@
+# VPetTool 运行依赖（Windows / Python 3.9+）
+uiautomation>=2.0.18      # UI Automation 控件定位
+pyautogui>=0.9.54         # 截屏 + 鼠标/键盘模拟
+opencv-python>=4.7.0      # 图像模板匹配
+numpy>=1.24.0             # 图像数组运算
+psutil>=5.9.0             # 按进程名查找窗口 PID

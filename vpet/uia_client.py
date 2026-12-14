@@ -1,0 +1,191 @@
+# -*- coding: utf-8 -*-
+"""
+UI Automation（UIA）封装（Windows 专属，依赖 uiautomation 库）。
+
+职责：定位 VPet 的 WPF 窗口与控件（AutomationId / Name），并转成真实鼠标点击。
+之所以"定位后转真实点击"，是因为 WPF 菜单的展开依赖鼠标悬停/点击事件，
+直接调用 UIA Invoke 无法可靠展开子菜单。
+"""
+import time
+from typing import List, Optional
+
+
+class UIAError(RuntimeError):
+    """UIA 定位 / 操作失败。"""
+
+
+def _auto():
+    import uiautomation as auto
+
+    return auto
+
+
+def get_process_pids(process_name: str) -> List[int]:
+    """返回指定进程名（不含 .exe）的所有 PID。"""
+    import psutil
+
+    return [p.info["pid"] for p in psutil.process_iter(["pid", "name"])
+            if p.info["name"] and p.info["name"].lower() == process_name.lower() + ".exe"]
+
+
+def find_main_window(process_name: str, title: str) -> object:
+    """查找 VPet 主窗口。按进程名 + 窗口标题双重匹配。"""
+    auto = _auto()
+    pids = get_process_pids(process_name)
+    root = auto.GetRootControl()
+    for w in root.GetChildren():
+        if not hasattr(w, "ProcessId"):
+            continue
+        try:
+            pid = w.ProcessId
+        except Exception:
+            continue
+        name = ""
+        try:
+            name = w.Name or ""
+        except Exception:
+            pass
+        if pids and pid in pids and name == title:
+            return w
+    # 兜底：仅按标题匹配
+    for w in root.GetChildren():
+        try:
+            if (w.Name or "") == title:
+                return w
+        except Exception:
+            continue
+    raise UIAError(f"未找到 VPet 主窗口（进程 {process_name}，标题 {title}）。请确认 VPet 已启动。")
+
+
+def find_window(title_contains: str, process_name: Optional[str] = None) -> object:
+    """查找标题包含指定子串的窗口（如"更好买"、"工作面板"）。"""
+    auto = _auto()
+    pids = get_process_pids(process_name) if process_name else []
+    root = auto.GetRootControl()
+    for w in root.GetChildren():
+        try:
+            name = w.Name or ""
+        except Exception:
+            continue
+        if title_contains in name:
+            if not pids:
+                return w
+            try:
+                if w.ProcessId in pids:
+                    return w
+            except Exception:
+                continue
+    raise UIAError(f"未找到标题包含 '{title_contains}' 的窗口。")
+
+
+def walk(control) -> object:
+    """遍历控件及其所有后代（生成器）。"""
+    auto = _auto()
+    yield from auto.WalkControl(control, includeTop=False)
+
+
+def find_control(
+    parent,
+    control_type: str,
+    name: Optional[str] = None,
+    automation_id: Optional[str] = None,
+    timeout: float = 15.0,
+):
+    """
+    在 parent 下查找控件，按 ControlType + Name/AutomationId 精确匹配，带超时轮询。
+
+    这里用「遍历 + 精确匹配」而非库的正则条件，避免 `Name="工作"` 误匹配到
+    「工作面板」等前缀相同的控件。
+    control_type: 'ButtonControl' / 'MenuItemControl' / 'ComboBoxControl' / 'ListItemControl' 等。
+    """
+    deadline = time.time() + timeout
+    last_err = None
+    while time.time() < deadline:
+        try:
+            for c in walk(parent):
+                try:
+                    if c.ControlTypeName != control_type:
+                        continue
+                    if name is not None and (c.Name or "").strip() != name:
+                        continue
+                    if automation_id is not None and (c.AutomationId or "").strip() != automation_id:
+                        continue
+                    return c
+                except Exception:
+                    continue
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+        time.sleep(0.3)
+    raise UIAError(
+        f"未找到控件 {control_type}(name={name}, id={automation_id})。最后错误: {last_err}"
+    )
+
+
+def control_exists(
+    parent,
+    control_type: str,
+    name: Optional[str] = None,
+    automation_id: Optional[str] = None,
+) -> bool:
+    """立即检查控件是否存在（不等待），用于判断界面状态。"""
+    try:
+        for c in walk(parent):
+            try:
+                if c.ControlTypeName != control_type:
+                    continue
+                if name is not None and (c.Name or "").strip() != name:
+                    continue
+                if automation_id is not None and (c.AutomationId or "").strip() != automation_id:
+                    continue
+                return True
+            except Exception:
+                continue
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+def find_all_by_name(parent, control_type: str, name: str) -> List[object]:
+    """在 parent 下查找所有 Name 精确匹配指定文本的控件（如商店里所有"购买"按钮）。"""
+    result = []
+    for c in walk(parent):
+        try:
+            if c.ControlTypeName == _control_type_key(control_type):
+                if (c.Name or "").strip() == name:
+                    result.append(c)
+        except Exception:
+            continue
+    return result
+
+
+def _control_type_key(control_type: str) -> str:
+    """把 'ButtonControl' 映射为 UIA ControlTypeName（如 'ButtonControl'）。"""
+    # uiautomation 库的 ControlTypeName 即去掉 Control 后缀前一致，直接返回即可
+    return control_type
+
+
+def click_control(control, button: str = "left") -> None:
+    """把 UIA 控件转成真实鼠标点击（获取可点击坐标后调用 pyautogui）。"""
+    from .screen import click
+
+    try:
+        x, y = control.GetClickablePoint()
+        click(int(x), int(y), button=button)
+    except Exception as e:  # noqa: BLE001
+        # 兜底：用控件矩形中心点
+        rect = control.BoundingRectangle
+        cx = int(rect.left + rect.width() / 2)
+        cy = int(rect.top + rect.height() / 2)
+        click(cx, cy, button=button)
+
+
+def get_rect(control):
+    """返回控件的屏幕矩形 (left, top, right, bottom)。"""
+    r = control.BoundingRectangle
+    return (int(r.left), int(r.top), int(r.right), int(r.bottom))
+
+
+def get_center(control):
+    """返回控件矩形中心点 (x, y)。"""
+    l, t, r, b = get_rect(control)
+    return ((l + r) // 2, (t + b) // 2)
