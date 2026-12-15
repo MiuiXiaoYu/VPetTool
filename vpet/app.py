@@ -224,9 +224,9 @@ def buy_drugs_by_vision() -> int:
 
 
 def _screenshot():
-    from .screen import _screenshot_bgr
+    from .screen import _screenshot_rgb
 
-    return _screenshot_bgr()
+    return _screenshot_rgb()
 
 
 # ---------------------------------------------------------------------------

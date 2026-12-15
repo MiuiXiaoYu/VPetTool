@@ -26,9 +26,9 @@ binaries = []
 hiddenimports = []
 
 # 收集第三方包的完整 data / binary / hidden imports，避免打包后运行缺模块。
-# 重点：cv2（OpenCV 自带 .pyd 与配置）、pyautogui（依赖 pyscreeze 等子包）、
-# uiautomation（ctypes 动态加载，需保留内部子模块）。
-for pkg in ("cv2", "pyautogui", "uiautomation", "psutil"):
+# 重点：numpy（FFT + 数组运算）、PIL（图像读取，插件动态导入）、
+# pyautogui（依赖 pyscreeze 等子包）、uiautomation（ctypes 动态加载）。
+for pkg in ("numpy", "PIL", "pyautogui", "uiautomation", "psutil"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b

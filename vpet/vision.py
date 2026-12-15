@@ -2,48 +2,76 @@
 """
 图像识别模块（平台无关，可在任意系统上单元测试）。
 
-职责：在截图（numpy BGR 数组）中查找模板（PNG，支持 RGBA 透明通道），
-返回匹配到的中心坐标与置信度。本模块不依赖 Windows，便于离线验证。
+用 numpy（FFT 加速）+ Pillow 实现「归一化互相关（NCC）」模板匹配，
+替代 OpenCV，以大幅减小打包体积（去掉约 45MB 的 cv2）。
+
+特性：
+  * 多尺度缩放匹配；
+  * 透明像素用非透明区域灰度均值填充，零均值归一化后透明区域贡献为 0，
+    等效于带掩码匹配。
 """
 import os
 from typing import Optional, Tuple
 
-import cv2
 import numpy as np
+from PIL import Image
 
 
 class Template:
-    """一个已加载的模板：彩色图 + 掩码（透明区域不参与匹配）。"""
+    """一个已加载的模板：灰度图（float32，透明区已填充均值）。"""
 
-    def __init__(self, bgr: np.ndarray, mask: Optional[np.ndarray], path: str):
-        self.bgr = bgr
-        self.mask = mask
+    def __init__(self, gray: np.ndarray, path: str):
+        self.gray = gray
         self.path = path
-        self.h, self.w = bgr.shape[:2]
+        self.h, self.w = gray.shape
 
     @property
     def size(self) -> Tuple[int, int]:
         return (self.w, self.h)
 
 
+def _to_gray(rgb: np.ndarray) -> np.ndarray:
+    """(H, W, 3) uint8 RGB -> (H, W) float32 灰度（Rec.601 权重）。"""
+    return (
+        rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
+    ).astype(np.float32)
+
+
 def load_template(path: str) -> Template:
-    """从文件加载模板。RGBA 图用 alpha 通道生成掩码，其余通道做 BGR。"""
-    img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
-    if img is None:
-        raise FileNotFoundError(f"无法读取模板图片: {path}")
-    if img.ndim == 3 and img.shape[2] == 4:
-        bgr = img[:, :, :3]
-        alpha = img[:, :, 3]
-        # 透明（alpha=0）区域不参与匹配
-        mask = np.where(alpha > 0, 255, 0).astype(np.uint8)
-    else:
-        bgr = img[:, :, :3]
-        mask = None
-    return Template(bgr, mask, path)
+    """从文件加载模板为灰度图；透明像素用非透明区域灰度均值填充。"""
+    with Image.open(path) as img:
+        img.load()
+        if img.mode in ("RGBA", "LA", "PA"):
+            arr = np.array(img)
+            if img.mode == "RGBA":
+                alpha = arr[..., 3]
+                gray = _to_gray(arr[..., :3])
+            else:  # LA / PA
+                alpha = arr[..., 1]
+                gray = arr[..., 0].astype(np.float32)
+            opaque = alpha > 0
+            if opaque.any():
+                gray = gray.copy()
+                gray[~opaque] = gray[opaque].mean()
+        else:
+            gray = np.array(img.convert("L"), dtype=np.float32)
+    return Template(gray, path)
+
+
+def _integral(img: np.ndarray) -> np.ndarray:
+    """计算积分图，返回 (H+1, W+1) 数组，用于 O(1) 求任意窗口和。"""
+    ii = np.zeros((img.shape[0] + 1, img.shape[1] + 1), dtype=np.float64)
+    ii[1:, 1:] = np.cumsum(np.cumsum(img, axis=0), axis=1)
+    return ii
+
+
+def _window_sum(ii: np.ndarray, h: int, w: int) -> np.ndarray:
+    """用积分图求所有 h×w 窗口的和，返回 (H-h+1, W-w+1)。"""
+    return ii[h:, w:] - ii[:-h, w:] - ii[h:, :-w] + ii[:-h, :-w]
 
 
 def match_template(
-    screen_bgr: np.ndarray,
+    screen: np.ndarray,
     template: Template,
     threshold: float,
     scale_min: float = 0.8,
@@ -51,51 +79,65 @@ def match_template(
     scale_steps: int = 9,
 ) -> Optional[Tuple[int, int, float]]:
     """
-    在整屏截图中查找模板，支持多尺度缩放。
+    在整屏 RGB 截图中查找模板，支持多尺度缩放。
 
     返回 (center_x, center_y, confidence) 或 None（未找到）。
+    confidence 为归一化互相关系数（约 -1~1）。
     """
-    screen_h, screen_w = screen_bgr.shape[:2]
-    scales = np.linspace(scale_min, scale_max, scale_steps)
+    screen_gray = _to_gray(screen)
+    H, W = screen_gray.shape
 
-    best = None  # (confidence, x, y)
-    for scale in scales:
+    # 屏幕相关的预计算（多尺度间复用）
+    ii = _integral(screen_gray)
+    i2 = _integral(screen_gray * screen_gray)
+    screen_fft = np.fft.fft2(screen_gray)
+
+    best = None
+    for scale in np.linspace(scale_min, scale_max, scale_steps):
+        # 1) 缩放模板
         if abs(scale - 1.0) < 1e-6:
-            tpl_bgr, tpl_mask = template.bgr, template.mask
+            tpl_gray = template.gray
         else:
-            tpl_bgr = cv2.resize(
-                template.bgr, None, fx=scale, fy=scale,
-                interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR,
+            h0, w0 = template.gray.shape
+            nw = max(1, int(round(w0 * scale)))
+            nh = max(1, int(round(h0 * scale)))
+            tpl_gray = np.array(
+                Image.fromarray(template.gray.astype(np.uint8)).resize(
+                    (nw, nh), Image.BILINEAR
+                ),
+                dtype=np.float32,
             )
-            tpl_mask = None
-            if template.mask is not None:
-                tpl_mask = cv2.resize(
-                    template.mask, None, fx=scale, fy=scale,
-                    interpolation=cv2.INTER_NEAREST,
-                )
 
-        th, tw = tpl_bgr.shape[:2]
-        # 模板比截图还大则跳过
-        if th > screen_h or tw > screen_w:
+        h, w = tpl_gray.shape
+        if h > H or w > W:
             continue
 
-        try:
-            if tpl_mask is not None:
-                res = cv2.matchTemplate(
-                    screen_bgr, tpl_bgr, cv2.TM_CCORR_NORMED, mask=tpl_mask
-                )
-            else:
-                res = cv2.matchTemplate(screen_bgr, tpl_bgr, cv2.TM_CCOEFF_NORMED)
-        except cv2.error:
-            # 某些 OpenCV 版本对 mask 支持不完整，降级为不带 mask
-            res = cv2.matchTemplate(screen_bgr, tpl_bgr, cv2.TM_CCOEFF_NORMED)
+        # 2) 模板零均值
+        t = tpl_gray - tpl_gray.mean()
+        tn = float(np.sqrt(np.sum(t * t)))
+        if tn < 1e-9:
+            continue
 
-        _, max_val, _, max_loc = cv2.minMaxLoc(res)
-        if max_val >= threshold:
-            cx = max_loc[0] + tw // 2
-            cy = max_loc[1] + th // 2
-            if best is None or max_val > best[0]:
-                best = (max_val, cx, cy)
+        # 3) 图像局部统计（复用积分图）：Σ(I-μI)² = ΣI² - (ΣI)²/n
+        s = _window_sum(ii, h, w)
+        s2 = _window_sum(i2, h, w)
+        n = h * w
+        sum_sq_dev = np.maximum(s2 - s * s / n, 0.0)
+
+        # 4) 交叉相关 via FFT：R(x,y) = Σ I(x+i,y+j)·t(i,j)
+        tpad = np.zeros((H, W), dtype=np.float64)
+        tpad[:h, :w] = t
+        r = np.fft.ifft2(screen_fft * np.conj(np.fft.fft2(tpad))).real
+        r = r[: H - h + 1, : W - w + 1]
+
+        # 5) 归一化相关系数
+        denom = np.sqrt(sum_sq_dev) * tn
+        score = np.where(denom > 1e-9, r / denom, 0.0)
+        idx = np.unravel_index(np.argmax(score), score.shape)
+        conf = float(score[idx])
+        if conf >= threshold and (best is None or conf > best[0]):
+            x0, y0 = int(idx[1]), int(idx[0])
+            best = (conf, x0 + w // 2, y0 + h // 2)
 
     if best is None:
         return None
@@ -103,7 +145,7 @@ def match_template(
 
 
 def find_drug(
-    screen_bgr: np.ndarray,
+    screen: np.ndarray,
     drug_name: str,
     drugs_dir: str,
     threshold: float,
@@ -114,4 +156,4 @@ def find_drug(
     if not os.path.exists(path):
         raise FileNotFoundError(f"缺少药品图标: {path}")
     tpl = load_template(path)
-    return match_template(screen_bgr, tpl, threshold, **scale_kwargs)
+    return match_template(screen, tpl, threshold, **scale_kwargs)

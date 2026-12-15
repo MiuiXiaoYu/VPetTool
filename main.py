@@ -32,7 +32,8 @@ def _check_env():
     try:
         import uiautomation  # noqa: F401
         import pyautogui  # noqa: F401
-        import cv2  # noqa: F401
+        import numpy  # noqa: F401
+        import PIL  # noqa: F401
     except ImportError as e:
         print(f"错误：缺少依赖 {e.name}。请先执行: pip install -r requirements.txt",
               file=sys.stderr)

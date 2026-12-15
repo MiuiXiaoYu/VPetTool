@@ -3,6 +3,7 @@
 屏幕与输入模拟模块（Windows 专属，运行时才加载 pyautogui）。
 
 封装截屏、鼠标移动/点击、键盘输入，供业务层调用。
+截屏直接用 PIL（pyautogui.screenshot 返回 PIL Image），不再经过 OpenCV。
 """
 import time
 from typing import Optional, Tuple
@@ -10,22 +11,19 @@ from typing import Optional, Tuple
 import numpy as np
 
 
-def _screenshot_bgr() -> np.ndarray:
-    """截取全屏并转换为 BGR numpy 数组（供 OpenCV 匹配）。"""
+def _screenshot_rgb() -> np.ndarray:
+    """截取全屏，返回 RGB numpy 数组 (H, W, 3) uint8。"""
     import pyautogui
 
-    img = pyautogui.screenshot()  # PIL Image, RGB
-    rgb = np.array(img)
-    import cv2
-
-    return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    img = pyautogui.screenshot()  # PIL Image，RGB
+    return np.array(img)
 
 
 def find_on_screen(template, threshold, **scale_kwargs) -> Optional[Tuple[int, int, float]]:
     """对当前屏幕做一次模板匹配，返回 (x, y, confidence) 或 None。"""
     from .vision import match_template
 
-    screen = _screenshot_bgr()
+    screen = _screenshot_rgb()
     return match_template(screen, template, threshold, **scale_kwargs)
 
 

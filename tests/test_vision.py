@@ -13,8 +13,8 @@ import os
 import sys
 import unittest
 
-import cv2
 import numpy as np
+from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -22,21 +22,31 @@ import config  # noqa: E402
 from vpet.vision import load_template, match_template, find_drug  # noqa: E402
 
 
+def _to_gray(rgb):
+    return (rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114).astype(np.float32)
+
+
 def _random_screen(w=1280, h=720, seed=42):
     rng = np.random.default_rng(seed)
     return rng.integers(0, 256, size=(h, w, 3), dtype=np.uint8)
 
 
-def _embed(screen, template, x, y):
-    """把模板的 BGR 内容写入 screen 的 (x, y) 位置（忽略透明）。"""
-    th, tw = template.bgr.shape[:2]
-    if template.mask is not None:
-        region = screen[y:y + th, x:x + tw]
-        m = template.mask[:, :, None].astype(bool)
-        np.copyto(region, template.bgr, where=m)
-    else:
-        screen[y:y + th, x:x + tw] = template.bgr
-    return screen
+def _embed_gray(screen, gray, cx, cy):
+    """把灰度块 gray 嵌入 screen（RGB）中心 (cx, cy)，返回新 RGB 图。"""
+    h, w = gray.shape
+    g = _to_gray(screen)
+    x0, y0 = cx - w // 2, cy - h // 2
+    g[y0:y0 + h, x0:x0 + w] = gray
+    return np.stack([g, g, g], -1).astype(np.uint8)
+
+
+def _resize(gray, scale):
+    h, w = gray.shape
+    nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+    return np.array(
+        Image.fromarray(gray.astype(np.uint8)).resize((nw, nh), Image.BILINEAR),
+        np.float32,
+    )
 
 
 class TestTemplateLoading(unittest.TestCase):
@@ -63,28 +73,23 @@ class TestMatchTemplate(unittest.TestCase):
 
     def test_match_found(self):
         cx, cy = 300, 200
-        _embed(self.screen, self.tpl, cx - self.tpl.w // 2, cy - self.tpl.h // 2)
+        screen = _embed_gray(self.screen, self.tpl.gray, cx, cy)
         res = match_template(
-            self.screen, self.tpl, config.MATCH_THRESHOLD,
+            screen, self.tpl, config.MATCH_THRESHOLD,
             scale_min=1.0, scale_max=1.0, scale_steps=1,
         )
         self.assertIsNotNone(res)
         x, y, conf = res
-        # 允许 ±5 像素误差
         self.assertAlmostEqual(x, cx, delta=5)
         self.assertAlmostEqual(y, cy, delta=5)
         self.assertGreaterEqual(conf, config.MATCH_THRESHOLD)
 
     def test_match_scaled(self):
-        # 放大 1.2 倍嵌入，验证多尺度能命中
-        scale = 1.2
-        big = cv2.resize(self.tpl.bgr, None, fx=scale, fy=scale)
+        big = _resize(self.tpl.gray, 1.2)
         cx, cy = 600, 350
-        h, w = big.shape[:2]
-        x0, y0 = cx - w // 2, cy - h // 2
-        self.screen[y0:y0 + h, x0:x0 + w] = big
+        screen = _embed_gray(self.screen, big, cx, cy)
         res = match_template(
-            self.screen, self.tpl, config.MATCH_THRESHOLD,
+            screen, self.tpl, config.MATCH_THRESHOLD,
             scale_min=config.SCALE_MIN, scale_max=config.SCALE_MAX,
             scale_steps=config.SCALE_STEPS,
         )
@@ -103,19 +108,17 @@ class TestMatchTemplate(unittest.TestCase):
 
 class TestFindDrug(unittest.TestCase):
     def test_find_drug_by_name(self):
-        screen = _random_screen()
         name = config.DRUGS[3]  # 钙片
         tpl = load_template(os.path.join(config.DRUGS_DIR, name + ".png"))
-        cx, cy = 500, 300
-        _embed(screen, tpl, cx - tpl.w // 2, cy - tpl.h // 2)
+        screen = _embed_gray(_random_screen(), tpl.gray, 500, 300)
         res = find_drug(
             screen, name, config.DRUGS_DIR, config.MATCH_THRESHOLD,
             scale_min=1.0, scale_max=1.0, scale_steps=1,
         )
         self.assertIsNotNone(res)
         x, y, _ = res
-        self.assertAlmostEqual(x, cx, delta=5)
-        self.assertAlmostEqual(y, cy, delta=5)
+        self.assertAlmostEqual(x, 500, delta=5)
+        self.assertAlmostEqual(y, 300, delta=5)
 
 
 if __name__ == "__main__":
