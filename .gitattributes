@@ -1,6 +1,7 @@
+# 默认：文本文件按 git 自动判断，换行符不强制（跟随仓库/系统）
+* text=auto
+
 # 批处理文件必须 CRLF 换行，否则 Windows cmd.exe 解析错乱（命令被切断、中文乱码）
+# 注意：此规则必须放在 * 之后，git 属性按「后者优先」匹配
 *.bat text eol=crlf
 *.cmd text eol=crlf
-
-# 其余文本文件统一 LF，避免跨平台差异
-* text=auto eol=lf
