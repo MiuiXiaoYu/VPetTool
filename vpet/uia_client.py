@@ -15,6 +15,18 @@ class UIAError(RuntimeError):
 
 
 def _auto():
+    # Windows COM 是线程相关的：每个线程首次使用前必须先 CoInitialize。
+    # GUI 模式下业务操作跑在后台线程，若跳过这步，comtypes 会抛
+    # 0x800401F0「尚未调用 CoInitialize」。comtypes.CoInitialize() 幂等，重复调用安全。
+    try:
+        import comtypes
+
+        comtypes.CoInitialize()
+    except (ImportError, OSError):
+        # ImportError：非 Windows 或缺 comtypes；OSError：COM 初始化 HRESULT 失败。
+        # 均忽略，交给后续 uiautomation 调用自行报出更具体的错误。
+        pass
+
     import uiautomation as auto
 
     return auto
