@@ -11,6 +11,7 @@ VPet 业务操作层。
 与影刀原逻辑（UIA + 找图）保持一致。
 """
 import logging
+import threading
 
 import config
 from . import uia_client as uia
@@ -18,6 +19,19 @@ from .screen import wait, right_click, find_on_screen
 from .vision import load_template, find_drug
 
 log = logging.getLogger("vpet")
+
+# 停止信号：GUI 的"停止"按钮通过它中断 auto 循环。
+STOP_EVENT = threading.Event()
+
+
+def request_stop() -> None:
+    """请求停止（供 GUI 停止按钮调用）。"""
+    STOP_EVENT.set()
+
+
+def reset_stop() -> None:
+    """清除停止信号（每次启动新任务前调用）。"""
+    STOP_EVENT.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -261,7 +275,8 @@ def start_work(work_name: str = None) -> None:
 # 主流程
 # ---------------------------------------------------------------------------
 def run_auto() -> None:
-    """全自动流程：吃药 → 买药 → 开始文案工作 → 循环监控。"""
+    """全自动流程：吃药 → 买药 → 开始文案工作 → 循环监控（可被 request_stop 中断）。"""
+    reset_stop()
     ensure_vpet()
     log.info("=" * 50)
     log.info("VPet 桌宠自动脚本启动")
@@ -274,12 +289,16 @@ def run_auto() -> None:
         log.info("单次执行完成")
         return
 
-    log.info("进入循环监控，间隔 %.0f 秒（Ctrl+C 退出）", config.AUTO_CHECK_INTERVAL)
-    while True:
-        wait(config.AUTO_CHECK_INTERVAL)
+    log.info("进入循环监控，间隔 %.0f 秒（点「停止」或 Ctrl+C 退出）", config.AUTO_CHECK_INTERVAL)
+    while not STOP_EVENT.is_set():
+        # 用 STOP_EVENT.wait 代替 time.sleep，停止信号可立即中断等待
+        STOP_EVENT.wait(config.AUTO_CHECK_INTERVAL)
+        if STOP_EVENT.is_set():
+            break
         try:
             take_medicine()
         except KeyboardInterrupt:
             raise
         except Exception as e:  # noqa: BLE001
             log.error("循环内吃药异常（忽略并继续）: %s", e)
+    log.info("自动流程已停止")

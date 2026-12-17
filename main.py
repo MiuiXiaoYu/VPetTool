@@ -45,8 +45,9 @@ def build_parser() -> argparse.ArgumentParser:
         prog="VPetTool",
         description="VPet 桌宠自动化脚本（吃药 / 买药 / 文案工作）",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command")
 
+    sub.add_parser("gui", help="启动图形界面（默认）")
     sub.add_parser("auto", help="全自动流程（吃药+买药+文案工作+循环监控）")
     sub.add_parser("take-medicine", help="仅吃药（服用已有药品）")
     sub.add_parser("buy-drugs", help="仅买药（购买 8 种药品）")
@@ -60,6 +61,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+
+    # 默认（无子命令）或显式 gui → 启动图形界面（日志由 gui 内部管理）
+    if args.command in (None, "gui"):
+        from vpet.gui import launch
+
+        launch()
+        return
+
     _setup_logging(args.verbose)
     _check_env()
 

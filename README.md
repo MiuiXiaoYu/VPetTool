@@ -35,13 +35,22 @@ VPet 桌宠自动化脚本。把原「影刀（RPA）」版「桌宠文案」程
 pip install -r requirements.txt
 ```
 
-依赖：`uiautomation`（UI 控件定位）、`pyautogui`（截屏 + 鼠标模拟）、`opencv-python` + `numpy`（图像匹配）、`psutil`（进程查找）。
+依赖：`uiautomation`（UI 控件定位）、`pyautogui`（截屏 + 鼠标模拟）、`numpy` + `Pillow`（图像匹配）、`psutil`（进程查找）。
+图形界面使用 Python 标准库 `tkinter`（无需额外安装）。
 
 ---
 
 ## 使用
 
-**方式一：命令行**
+**方式一（推荐）：图形界面**
+
+```bat
+python main.py            :: 或 python main.py gui
+```
+
+打开可视化窗口，点击「吃药 / 买药 / 文案工作 / 一键自动」按钮即可操作，实时日志与运行状态在窗口内展示；右上角可切换主题（默认「青竹」）。
+
+**方式二：命令行**
 
 ```bat
 python main.py auto              :: 全自动
@@ -51,7 +60,7 @@ python main.py work              :: 仅开始文案工作
 python main.py work --name 文案  :: 指定工作名称
 ```
 
-**方式二：双击 `run.bat`**，按菜单选择功能。
+**方式三：双击 `run.bat`**，按菜单选择功能。
 
 > 运行前请先启动 VPet 桌宠，并把桌宠放到屏幕上一块不被遮挡的区域。
 
@@ -64,8 +73,9 @@ python main.py work --name 文案  :: 指定工作名称
 1. **UI Automation（UIA）**：按 `AutomationId` / 控件名定位 VPet 的 WPF 控件
    （主窗口、`投喂→药品` 菜单、`detailTypes` 下拉框、`btnStart` 按钮、商店「购买/服用」按钮等），
    定位后转为**真实鼠标点击**（WPF 菜单展开依赖鼠标事件，直接 Invoke 不可靠）。
-2. **图像识别**：用 OpenCV 模板匹配（多尺度），识别商店翻页导航（上一页/下一页可用性），
-   并作为 UIA 失效时的兜底（`buy_drugs_by_vision`）。
+2. **图像识别**：用 numpy FFT 归一化互相关（NCC）+ Pillow 读图实现模板匹配（多尺度、透明通道掩码），
+   识别商店翻页导航（上一页/下一页可用性），并作为 UIA 失效时的兜底（`buy_drugs_by_vision`）。
+   不依赖 OpenCV，体积更小。
 
 所有可调参数集中在 [`config.py`](config.py)，注释标明含义与出处。
 
@@ -88,12 +98,14 @@ python main.py work --name 文案  :: 指定工作名称
 
 ```
 VPetTool/
-├── main.py               # CLI 入口
+├── main.py               # 入口（默认 GUI，也可走 CLI 子命令）
 ├── config.py             # 全局配置（单一事实来源）
 ├── run.bat               # Windows 一键启动
 ├── requirements.txt
 ├── vpet/
 │   ├── app.py            # 业务操作（吃药/买药/工作/主流程）
+│   ├── gui.py            # 图形界面（Tkinter）
+│   ├── theme.py          # 主题系统（默认青竹，15 套换肤）
 │   ├── uia_client.py     # UIA 定位与点击封装
 │   ├── vision.py         # 图像识别（平台无关）
 │   └── screen.py         # 截屏 + 鼠标模拟

@@ -1,4 +1,5 @@
 # VPetTool 运行依赖（Windows / Python 3.9+）
+# 图形界面使用标准库 tkinter，随 Python 自带，无需在此声明
 uiautomation>=2.0.18      # UI Automation 控件定位
 pyautogui>=0.9.54         # 截屏 + 鼠标/键盘模拟
 numpy>=1.24.0             # 图像数组运算 + FFT 模板匹配
