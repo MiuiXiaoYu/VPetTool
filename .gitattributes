@@ -1,0 +1,6 @@
+# 批处理文件必须 CRLF 换行，否则 Windows cmd.exe 解析错乱（命令被切断、中文乱码）
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 其余文本文件统一 LF，避免跨平台差异
+* text=auto eol=lf
