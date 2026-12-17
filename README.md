@@ -35,6 +35,9 @@ VPet 桌宠自动化脚本。把原「影刀（RPA）」版「桌宠文案」程
 pip install -r requirements.txt
 ```
 
+> 依赖已锁定 `numpy<2.0`。若你本机曾装过 numpy 2.x，请重跑上面的安装命令（会自动降级到 1.x），
+> 否则会报 `module compiled against ABI version 0x1000009 ...` 的 C-ABI 冲突。
+
 依赖：`uiautomation`（UI 控件定位）、`pyautogui`（截屏 + 鼠标模拟）、`numpy` + `Pillow`（图像匹配）、`psutil`（进程查找）。
 图形界面使用 Python 标准库 `tkinter`（无需额外安装）。
 

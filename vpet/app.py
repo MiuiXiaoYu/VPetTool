@@ -54,20 +54,32 @@ def open_toolbar(win=None) -> None:
     if uia.control_exists(win, "MenuItemControl", name=config.UIA_MENU_FEED):
         log.debug("工具栏已显示，跳过点击")
         return
-    # 右键前先把桌宠窗口置前，避免被遮挡时点空
-    uia.activate_window(win)
+    # 工具栏由 VPet 的 MainGrid 右键事件切换显隐，必须点中宠物身体（可见像素）才生效，
+    # 点中窗口透明区域或身体之外则无效。这里按多个候选位置依次右键，命中即停。
     l, t, r, b = uia.get_rect(win)
-    x = int(l + (r - l) * config.TOOLBAR_CLICK_RATIO_X)
-    y = int(t + (b - t) * config.TOOLBAR_CLICK_RATIO_Y)
-    log.info("右键点击桌宠打开工具栏 @(%d, %d)", x, y)
-    right_click(x, y)
-    wait(config.ACTION_DELAY)
+    for rx, ry in config.TOOLBAR_CLICK_RATIOS:
+        x = int(l + (r - l) * rx)
+        y = int(t + (b - t) * ry)
+        # 右键前先把桌宠窗口置前，避免被遮挡时点空
+        uia.activate_window(win)
+        log.info("右键点击桌宠打开工具栏 @(%d, %d)", x, y)
+        right_click(x, y)
+        if uia.wait_control(
+            win, "MenuItemControl", name=config.UIA_MENU_FEED,
+            timeout=config.TOOLBAR_APPEAR_TIMEOUT,
+        ):
+            return
+    # 所有候选位置均未唤出工具栏：可能窗口被遮挡或桌宠形态特殊
+    raise uia.UIAError(
+        "右键点击后未检测到工具栏「%s」，请确认桌宠未被其他窗口遮挡，"
+        "并检查 config.TOOLBAR_CLICK_RATIOS 是否命中宠物身体。" % config.UIA_MENU_FEED
+    )
 
 
-def _click_menu(win, name: str, timeout: float = None) -> None:
-    """点击工具栏上的菜单项（按 Name 匹配）。"""
+def _click_menu(name: str, timeout: float = None) -> None:
+    """点击工具栏上的菜单项（按 Name 匹配；子菜单项可能在弹窗中，跨窗口查找）。"""
     timeout = timeout or config.WAIT_TIMEOUT
-    menu = uia.find_control(win, "MenuItemControl", name=name, timeout=timeout)
+    menu = uia.find_control_anywhere(config.PROCESS_NAME, "MenuItemControl", name=name, timeout=timeout)
     log.info("点击菜单项: %s", name)
     uia.click_control(menu)
     wait(config.ACTION_DELAY)
@@ -80,8 +92,8 @@ def open_drug_shop() -> object:
     """打开"更好买"商店的药品分类，返回商店窗口控件。"""
     win = ensure_vpet()
     open_toolbar(win)
-    _click_menu(win, config.UIA_MENU_FEED)   # 投喂
-    _click_menu(win, config.UIA_MENU_DRUG)   # 药品
+    _click_menu(config.UIA_MENU_FEED)   # 投喂
+    _click_menu(config.UIA_MENU_DRUG)   # 药品
     shop = uia.find_window(config.SHOP_TITLE_CONTAINS, config.PROCESS_NAME)
     # 打开后商店可能不在前台，先置前再操作
     uia.activate_window(shop)
@@ -93,8 +105,8 @@ def open_work_panel() -> object:
     """打开工作面板窗口，返回窗口控件。"""
     win = ensure_vpet()
     open_toolbar(win)
-    _click_menu(win, config.UIA_MENU_INTERACT)  # 互动
-    _click_menu(win, "工作")                     # 工作
+    _click_menu(config.UIA_MENU_INTERACT)  # 互动
+    _click_menu("工作")                     # 工作
     panel = uia.find_window(config.WORK_PANEL_TITLE, config.PROCESS_NAME)
     # 面板可能不在前台，先置前再操作
     uia.activate_window(panel)
@@ -272,8 +284,8 @@ def start_work(work_name: str = None) -> None:
     uia.click_control(combo)
     wait(config.ACTION_DELAY)
 
-    # 在下拉列表中选择目标工作
-    item = uia.find_control(panel, "ListItemControl", name=work_name)
+    # 在下拉列表中选择目标工作（下拉是 ComboBox 的 Popup 弹窗，跨窗口查找更稳）
+    item = uia.find_control_anywhere(config.PROCESS_NAME, "ListItemControl", name=work_name)
     log.info("选择工作: %s", work_name)
     uia.click_control(item)
     wait(config.ACTION_DELAY)

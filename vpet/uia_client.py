@@ -160,6 +160,62 @@ def control_exists(
     return False
 
 
+def wait_control(parent, control_type: str, name=None, automation_id=None, timeout=1.0) -> bool:
+    """在 timeout 内轮询等待控件出现，返回是否找到（不抛异常，用于判断界面状态）。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if control_exists(parent, control_type, name=name, automation_id=automation_id):
+            return True
+        time.sleep(0.15)
+    return False
+
+
+def find_control_anywhere(
+    process_name: str,
+    control_type: str,
+    name: Optional[str] = None,
+    automation_id: Optional[str] = None,
+    timeout: float = 15.0,
+):
+    """
+    在目标进程的所有顶层窗口中查找控件，带超时轮询。
+
+    与 find_control 的区别：WPF 的 MenuItem 子菜单 / ComboBox 下拉等展开后是独立的
+    Popup 顶层窗口，不在主窗口子树内。这里遍历该进程的全部顶层窗口（主窗口 + 各类弹窗），
+    避免「药品」「工作」等子菜单项在主窗口下找不到。
+    """
+    auto = _auto()
+    pids = get_process_pids(process_name)
+    deadline = time.time() + timeout
+    last_err = None
+    while time.time() < deadline:
+        try:
+            root = auto.GetRootControl()
+            for top in root.GetChildren():
+                try:
+                    if top.ProcessId not in pids:
+                        continue
+                except Exception:
+                    continue
+                for c in auto.WalkControl(top, includeTop=True):
+                    try:
+                        if c.ControlTypeName != control_type:
+                            continue
+                        if name is not None and (c.Name or "").strip() != name:
+                            continue
+                        if automation_id is not None and (c.AutomationId or "").strip() != automation_id:
+                            continue
+                        return c
+                    except Exception:
+                        continue
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+        time.sleep(0.3)
+    raise UIAError(
+        f"未找到控件 {control_type}(name={name}, id={automation_id})。最后错误: {last_err}"
+    )
+
+
 def find_all_by_name(parent, control_type: str, name: str) -> List[object]:
     """在 parent 下查找所有 Name 精确匹配指定文本的控件（如商店里所有"购买"按钮）。"""
     result = []
