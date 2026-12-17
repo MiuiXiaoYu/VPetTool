@@ -6,8 +6,11 @@ UI Automation（UIA）封装（Windows 专属，依赖 uiautomation 库）。
 之所以"定位后转真实点击"，是因为 WPF 菜单的展开依赖鼠标悬停/点击事件，
 直接调用 UIA Invoke 无法可靠展开子菜单。
 """
+import logging
 import time
 from typing import List, Optional
+
+log = logging.getLogger("vpet.uia")
 
 
 class UIAError(RuntimeError):
@@ -177,8 +180,11 @@ def _control_type_key(control_type: str) -> str:
 
 
 def click_control(control, button: str = "left") -> None:
-    """把 UIA 控件转成真实鼠标点击（获取可点击坐标后调用 pyautogui）。"""
+    """把 UIA 控件转成真实鼠标点击（先激活所在窗口，再获取可点击坐标点击）。"""
     from .screen import click
+
+    # 先激活控件所在窗口：被遮挡/最小化时，直接点屏幕坐标会点空或点错窗口
+    activate_window(control)
 
     try:
         x, y = control.GetClickablePoint()
@@ -201,3 +207,68 @@ def get_center(control):
     """返回控件矩形中心点 (x, y)。"""
     l, t, r, b = get_rect(control)
     return ((l + r) // 2, (t + b) // 2)
+
+
+# ---------------------------------------------------------------------------
+# 窗口激活（点击前把目标窗口还原并置前）
+# ---------------------------------------------------------------------------
+def activate_window(control) -> bool:
+    """
+    激活（还原并置前）控件所在的顶层窗口，确保后续点击落在该窗口上。
+
+    uiautomation 的 SetActive() 内部走 SetForegroundWindow，当目标窗口不是当前
+    前台时会被 Windows 拒绝（"前台进程非 python"限制）；因此额外用
+    AttachThreadInput 把本线程附着到前台线程，绕过限制后再置前。
+    """
+    top = _top_level(control)
+    if top is None:
+        return False
+    try:
+        # 内部会：最小化→还原，不可见→显示，再 SetForegroundWindow
+        top.SetActive(waitTime=0.1)
+    except Exception as e:  # noqa: BLE001
+        log.debug("SetActive 失败: %s", e)
+    hwnd = _native_handle(top)
+    if hwnd:
+        _force_foreground(hwnd)
+    return True
+
+
+def _top_level(control):
+    """取控件所在的顶层窗口；失败时回退为控件本身。"""
+    try:
+        top = control.GetTopLevelControl()
+        return top if top is not None else control
+    except Exception:  # noqa: BLE001
+        return control
+
+
+def _native_handle(control) -> int:
+    """取控件原生窗口句柄 HWND；失败返回 0。"""
+    try:
+        h = control.NativeWindowHandle
+        return int(h) if h else 0
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _force_foreground(hwnd: int) -> None:
+    """用 AttachThreadInput 绕过 Windows 前台限制，把窗口置前。"""
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        fg = user32.GetForegroundWindow()
+        cur = user32.GetCurrentThreadId()
+        fg_tid = user32.GetWindowThreadProcessId(fg, None)
+        attached = False
+        if fg_tid and fg_tid != cur:
+            attached = bool(user32.AttachThreadInput(cur, fg_tid, True))
+        try:
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                user32.AttachThreadInput(cur, fg_tid, False)
+    except Exception as e:  # noqa: BLE001
+        log.debug("强制置前失败: %s", e)

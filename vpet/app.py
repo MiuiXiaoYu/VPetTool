@@ -54,6 +54,8 @@ def open_toolbar(win=None) -> None:
     if uia.control_exists(win, "MenuItemControl", name=config.UIA_MENU_FEED):
         log.debug("工具栏已显示，跳过点击")
         return
+    # 右键前先把桌宠窗口置前，避免被遮挡时点空
+    uia.activate_window(win)
     l, t, r, b = uia.get_rect(win)
     x = int(l + (r - l) * config.TOOLBAR_CLICK_RATIO_X)
     y = int(t + (b - t) * config.TOOLBAR_CLICK_RATIO_Y)
@@ -81,6 +83,8 @@ def open_drug_shop() -> object:
     _click_menu(win, config.UIA_MENU_FEED)   # 投喂
     _click_menu(win, config.UIA_MENU_DRUG)   # 药品
     shop = uia.find_window(config.SHOP_TITLE_CONTAINS, config.PROCESS_NAME)
+    # 打开后商店可能不在前台，先置前再操作
+    uia.activate_window(shop)
     log.info("药品商店已打开")
     return shop
 
@@ -92,12 +96,17 @@ def open_work_panel() -> object:
     _click_menu(win, config.UIA_MENU_INTERACT)  # 互动
     _click_menu(win, "工作")                     # 工作
     panel = uia.find_window(config.WORK_PANEL_TITLE, config.PROCESS_NAME)
+    # 面板可能不在前台，先置前再操作
+    uia.activate_window(panel)
     log.info("工作面板已打开")
     return panel
 
 
-def close_shop() -> None:
+def close_shop(shop=None) -> None:
     """关闭"更好买"商店窗口（优先图像识别关闭按钮，兜底 Alt+F4）。"""
+    # 找图/点击前先置前商店窗口，避免被遮挡
+    if shop is not None:
+        uia.activate_window(shop)
     tpl = load_template(_nav_path("shop_close.png"))
     pos = find_on_screen(
         tpl, config.MATCH_THRESHOLD,
@@ -124,8 +133,10 @@ def close_shop() -> None:
 # ---------------------------------------------------------------------------
 # 商店翻页（图像识别导航图标）
 # ---------------------------------------------------------------------------
-def _next_page_available() -> bool:
+def _next_page_available(shop=None) -> bool:
     """判断商店"下一页"是否可用（通过找 next_enabled 图标）。"""
+    if shop is not None:
+        uia.activate_window(shop)
     tpl = load_template(_nav_path("next_enabled.png"))
     return find_on_screen(
         tpl, config.MATCH_THRESHOLD,
@@ -134,8 +145,10 @@ def _next_page_available() -> bool:
     ) is not None
 
 
-def _click_next_page() -> bool:
+def _click_next_page(shop=None) -> bool:
     """点击"下一页"，返回是否成功。"""
+    if shop is not None:
+        uia.activate_window(shop)
     tpl = load_template(_nav_path("next_enabled.png"))
     pos = find_on_screen(
         tpl, config.MATCH_THRESHOLD,
@@ -189,11 +202,11 @@ def _iterate_shop(button_name: str, label: str, max_pages: int = 5) -> int:
     total = 0
     for _ in range(max_pages):
         total += _click_shop_buttons(shop, button_name, label)
-        if not _next_page_available():
+        if not _next_page_available(shop):
             break
-        _click_next_page()
+        _click_next_page(shop)
         wait(config.PAGE_RENDER_DELAY)
-    close_shop()
+    close_shop(shop)
     log.info("%s完成，共点击 %d 次", label, total)
     return total
 
@@ -214,7 +227,7 @@ def buy_drugs_by_vision() -> int:
 
     该方案不依赖 UIA 按钮定位，适合 UIA 受限时使用；点击坐标基于图标匹配位置 + 固定偏移。
     """
-    open_drug_shop()
+    shop = open_drug_shop()
     bought = 0
     for drug in config.DRUGS:
         pos = find_drug(
@@ -225,6 +238,8 @@ def buy_drugs_by_vision() -> int:
         if pos is None:
             log.info("未找到药品图标: %s（跳过）", drug)
             continue
+        # 坐标点击前先置前商店窗口，避免点空
+        uia.activate_window(shop)
         from .screen import click
 
         x, y, conf = pos
