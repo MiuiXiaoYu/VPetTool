@@ -35,6 +35,26 @@ def _auto():
     return auto
 
 
+def _matches_name(control, name: str) -> bool:
+    """控件名称精确匹配：先比对 UIA Name，再回退到 MSAA(LegacyIAccessible) acc-name。
+
+    VPet 的工具栏菜单项（投喂/互动等）经自定义样式渲染，UIA 的 Name 可能为空，
+    仅 LegacyIAccessible(acc-name) 可读；这与影刀元素库对「投喂/互动」走 acc 框架一致。
+    """
+    try:
+        if (control.Name or "").strip() == name:
+            return True
+    except Exception:
+        pass
+    try:
+        legacy = control.GetLegacyIAccessiblePattern()
+        if legacy is not None and (legacy.Name or "").strip() == name:
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def get_process_pids(process_name: str) -> List[int]:
     """返回指定进程名（不含 .exe）的所有 PID。"""
     import psutil
@@ -121,7 +141,7 @@ def find_control(
                 try:
                     if c.ControlTypeName != control_type:
                         continue
-                    if name is not None and (c.Name or "").strip() != name:
+                    if name is not None and not _matches_name(c, name):
                         continue
                     if automation_id is not None and (c.AutomationId or "").strip() != automation_id:
                         continue
@@ -148,7 +168,7 @@ def control_exists(
             try:
                 if c.ControlTypeName != control_type:
                     continue
-                if name is not None and (c.Name or "").strip() != name:
+                if name is not None and not _matches_name(c, name):
                     continue
                 if automation_id is not None and (c.AutomationId or "").strip() != automation_id:
                     continue
@@ -170,6 +190,31 @@ def wait_control(parent, control_type: str, name=None, automation_id=None, timeo
     return False
 
 
+def _scan_process(process_name, control_type, name, automation_id):
+    """单次扫描目标进程的全部顶层窗口，返回匹配控件或 None。"""
+    auto = _auto()
+    pids = get_process_pids(process_name)
+    root = auto.GetRootControl()
+    for top in root.GetChildren():
+        try:
+            if top.ProcessId not in pids:
+                continue
+        except Exception:
+            continue
+        for c in auto.WalkControl(top, includeTop=True):
+            try:
+                if c.ControlTypeName != control_type:
+                    continue
+                if name is not None and not _matches_name(c, name):
+                    continue
+                if automation_id is not None and (c.AutomationId or "").strip() != automation_id:
+                    continue
+                return c
+            except Exception:
+                continue
+    return None
+
+
 def find_control_anywhere(
     process_name: str,
     control_type: str,
@@ -184,6 +229,53 @@ def find_control_anywhere(
     Popup 顶层窗口，不在主窗口子树内。这里遍历该进程的全部顶层窗口（主窗口 + 各类弹窗），
     避免「药品」「工作」等子菜单项在主窗口下找不到。
     """
+    deadline = time.time() + timeout
+    last_err = None
+    while time.time() < deadline:
+        try:
+            c = _scan_process(process_name, control_type, name, automation_id)
+            if c is not None:
+                return c
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+        time.sleep(0.3)
+    raise UIAError(
+        f"未找到控件 {control_type}(name={name}, id={automation_id})。最后错误: {last_err}"
+    )
+
+
+def control_exists_anywhere(process_name, control_type, name=None, automation_id=None) -> bool:
+    """立即检查控件是否存在于目标进程任一顶层窗口（不等待，不抛异常）。"""
+    try:
+        return _scan_process(process_name, control_type, name, automation_id) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def wait_control_anywhere(process_name, control_type, name=None, automation_id=None, timeout=1.0) -> bool:
+    """在 timeout 内轮询等待控件出现于目标进程任一窗口，返回是否找到（不抛异常）。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if control_exists_anywhere(process_name, control_type, name=name, automation_id=automation_id):
+            return True
+        time.sleep(0.15)
+    return False
+
+
+def find_menu_item(process_name: str, name: str, timeout: float = 15.0):
+    """
+    在目标进程所有顶层窗口中查找菜单项（带超时轮询）。
+
+    先按标准 UIA MenuItemControl 查找（名称走 UIA/MSAA 双通道）；若找不到，再按
+    LegacyIAccessible Role=MenuItem 兜底，兼容自定义样式工具栏菜单 ControlType 异常的情况。
+    """
+    # 第一优先：标准 UIA MenuItemControl
+    try:
+        return find_control_anywhere(process_name, "MenuItemControl", name=name, timeout=timeout)
+    except UIAError:
+        pass
+
+    # 兜底：按 MSAA Role=MenuItem(0xC) 匹配名称
     auto = _auto()
     pids = get_process_pids(process_name)
     deadline = time.time() + timeout
@@ -199,21 +291,17 @@ def find_control_anywhere(
                     continue
                 for c in auto.WalkControl(top, includeTop=True):
                     try:
-                        if c.ControlTypeName != control_type:
+                        legacy = c.GetLegacyIAccessiblePattern()
+                        if legacy is None or legacy.Role != 0xC:  # 0xC = MenuItem
                             continue
-                        if name is not None and (c.Name or "").strip() != name:
-                            continue
-                        if automation_id is not None and (c.AutomationId or "").strip() != automation_id:
-                            continue
-                        return c
+                        if _matches_name(c, name):
+                            return c
                     except Exception:
                         continue
         except Exception as e:  # noqa: BLE001
             last_err = e
         time.sleep(0.3)
-    raise UIAError(
-        f"未找到控件 {control_type}(name={name}, id={automation_id})。最后错误: {last_err}"
-    )
+    raise UIAError(f"未找到菜单项 {name}。最后错误: {last_err}")
 
 
 def find_all_by_name(parent, control_type: str, name: str) -> List[object]:
@@ -235,17 +323,22 @@ def _control_type_key(control_type: str) -> str:
     return control_type
 
 
-def click_control(control, button: str = "left") -> None:
-    """把 UIA 控件转成真实鼠标点击（先激活所在窗口，再获取可点击坐标点击）。"""
+def click_control(control, button: str = "left", activate: bool = True) -> None:
+    """把 UIA 控件转成真实鼠标点击。
+
+    activate=False 用于菜单项：菜单/子菜单是已展开的瞬时弹窗，此时若再 SetForegroundWindow
+    反而可能使其失焦收起，故直接按屏幕坐标点击即可（窗口在 open_toolbar 阶段已置前）。
+    """
     from .screen import click
 
-    # 先激活控件所在窗口：被遮挡/最小化时，直接点屏幕坐标会点空或点错窗口
-    activate_window(control)
+    if activate:
+        # 先激活控件所在窗口：被遮挡/最小化时，直接点屏幕坐标会点空或点错窗口
+        activate_window(control)
 
     try:
         x, y = control.GetClickablePoint()
         click(int(x), int(y), button=button)
-    except Exception as e:  # noqa: BLE001
+    except Exception:  # noqa: BLE001
         # 兜底：用控件矩形中心点
         rect = control.BoundingRectangle
         cx = int(rect.left + rect.width() / 2)

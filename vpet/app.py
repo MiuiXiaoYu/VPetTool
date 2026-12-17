@@ -51,7 +51,8 @@ def open_toolbar(win=None) -> None:
     """
     if win is None:
         win = ensure_vpet()
-    if uia.control_exists(win, "MenuItemControl", name=config.UIA_MENU_FEED):
+    # 工具栏菜单项可能暴露在弹窗(MSAA MenuPopup)中，跨进程全部顶层窗口 + UIA/MSAA 双通道检测
+    if uia.control_exists_anywhere(config.PROCESS_NAME, "MenuItemControl", name=config.UIA_MENU_FEED):
         log.debug("工具栏已显示，跳过点击")
         return
     # 工具栏由 VPet 的 MainGrid 右键事件切换显隐，必须点中宠物身体（可见像素）才生效，
@@ -64,8 +65,8 @@ def open_toolbar(win=None) -> None:
         uia.activate_window(win)
         log.info("右键点击桌宠打开工具栏 @(%d, %d)", x, y)
         right_click(x, y)
-        if uia.wait_control(
-            win, "MenuItemControl", name=config.UIA_MENU_FEED,
+        if uia.wait_control_anywhere(
+            config.PROCESS_NAME, "MenuItemControl", name=config.UIA_MENU_FEED,
             timeout=config.TOOLBAR_APPEAR_TIMEOUT,
         ):
             return
@@ -77,11 +78,11 @@ def open_toolbar(win=None) -> None:
 
 
 def _click_menu(name: str, timeout: float = None) -> None:
-    """点击工具栏上的菜单项（按 Name 匹配；子菜单项可能在弹窗中，跨窗口查找）。"""
+    """点击工具栏上的菜单项（按 Name 匹配；子菜单项可能在弹窗中，跨窗口 + UIA/MSAA 双通道查找）。"""
     timeout = timeout or config.WAIT_TIMEOUT
-    menu = uia.find_control_anywhere(config.PROCESS_NAME, "MenuItemControl", name=name, timeout=timeout)
+    menu = uia.find_menu_item(config.PROCESS_NAME, name, timeout=timeout)
     log.info("点击菜单项: %s", name)
-    uia.click_control(menu)
+    uia.click_control(menu, activate=False)
     wait(config.ACTION_DELAY)
 
 
