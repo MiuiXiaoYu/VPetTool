@@ -46,6 +46,18 @@ def right_click(x: int, y: int):
     click(x, y, button="right")
 
 
+def save_screenshot(path: str) -> bool:
+    """截取全屏并保存为 PNG，返回是否成功（用于失败诊断留证）。"""
+    try:
+        import pyautogui
+
+        img = pyautogui.screenshot()
+        img.save(path)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def wait(seconds: float):
     """休眠（可读性封装）。"""
     time.sleep(seconds)

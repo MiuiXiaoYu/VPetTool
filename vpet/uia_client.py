@@ -114,9 +114,15 @@ def find_window(title_contains: str, process_name: Optional[str] = None) -> obje
 
 
 def walk(control) -> object:
-    """遍历控件及其所有后代（生成器）。"""
+    """遍历控件及其所有后代（生成器，仅产出控件本身，忽略深度）。
+
+    注意：uiautomation 的 WalkControl() yield 的是 (control, depth) 元组，
+    必须解包取第 0 个元素，否则拿到的是元组而非控件，后续 .ControlTypeName 等
+    属性访问会抛 AttributeError 被外层吞掉，导致扫描永远为空。
+    """
     auto = _auto()
-    yield from auto.WalkControl(control, includeTop=False)
+    for c, _depth in auto.WalkControl(control, includeTop=False):
+        yield c
 
 
 def find_control(
@@ -201,7 +207,7 @@ def _scan_process(process_name, control_type, name, automation_id):
                 continue
         except Exception:
             continue
-        for c in auto.WalkControl(top, includeTop=True):
+        for c, _depth in auto.WalkControl(top, includeTop=True):
             try:
                 if c.ControlTypeName != control_type:
                     continue
@@ -282,7 +288,7 @@ def _scan_menu_item(process_name: str, name: str):
                 continue
         except Exception:
             continue
-        for c in auto.WalkControl(top, includeTop=True):
+        for c, _depth in auto.WalkControl(top, includeTop=True):
             try:
                 # 通道 1：UIA MenuItemControl
                 if c.ControlTypeName == "MenuItemControl" and _matches_name(c, name):
@@ -342,7 +348,7 @@ def list_menu_items(process_name: str) -> List[str]:
                     continue
             except Exception:
                 continue
-            for c in auto.WalkControl(top, includeTop=True):
+            for c, _depth in auto.WalkControl(top, includeTop=True):
                 try:
                     names = []
                     if c.ControlTypeName == "MenuItemControl":
@@ -357,6 +363,41 @@ def list_menu_items(process_name: str) -> List[str]:
                     for n in names:
                         if n not in result:
                             result.append(n)
+                except Exception:
+                    continue
+    except Exception:  # noqa: BLE001
+        pass
+    return result
+
+
+def dump_tree(process_name: str, max_nodes: int = 300) -> List[str]:
+    """导出目标进程的控件树概要（Type=Name），用于失败诊断定位菜单暴露方式。"""
+    auto = _auto()
+    pids = get_process_pids(process_name)
+    result: List[str] = []
+    try:
+        root = auto.GetRootControl()
+        for top in root.GetChildren():
+            try:
+                if top.ProcessId not in pids:
+                    continue
+            except Exception:
+                continue
+            for c, _depth in auto.WalkControl(top, includeTop=True):
+                if len(result) >= max_nodes:
+                    break
+                try:
+                    ct = c.ControlTypeName or "?"
+                    name = (c.Name or "").strip()
+                    role = ""
+                    try:
+                        legacy = c.GetLegacyIAccessiblePattern()
+                        if legacy is not None and legacy.Role:
+                            role = f" role=0x{legacy.Role:X}"
+                    except Exception:
+                        pass
+                    if name or role or ct in ("MenuControl", "MenuItemControl"):
+                        result.append(f"{ct}{role}:{name}")
                 except Exception:
                     continue
     except Exception:  # noqa: BLE001

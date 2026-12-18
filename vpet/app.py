@@ -11,11 +11,12 @@ VPet 业务操作层。
 与影刀原逻辑（UIA + 找图）保持一致。
 """
 import logging
+import os
 import threading
 
 import config
 from . import uia_client as uia
-from .screen import wait, right_click, find_on_screen
+from .screen import wait, right_click, find_on_screen, save_screenshot
 from .vision import load_template, find_drug
 
 log = logging.getLogger("vpet")
@@ -71,12 +72,19 @@ def open_toolbar(win=None) -> None:
             timeout=config.TOOLBAR_APPEAR_TIMEOUT,
         ):
             return
-    # 所有候选位置均未唤出工具栏：可能窗口被遮挡、桌宠形态特殊，或菜单项暴露方式异常
+    # 所有候选位置均未唤出工具栏：可能窗口被遮挡、桌宠形态特殊，或菜单项暴露方式异常。
+    # 留证：① 当前进程可识别菜单项 ② 完整控件树概要 ③ 全屏截图（供人工排查）。
     found = uia.list_menu_items(config.PROCESS_NAME)
     log.error("检测失败，当前进程可识别的菜单项: %s", found if found else "（无）")
+    tree = uia.dump_tree(config.PROCESS_NAME)
+    log.error("当前进程控件树概要（前 %d 项）: %s", len(tree), tree[:50])
+    shot = os.path.join(os.getcwd(), "VPetTool_debug.png")
+    if save_screenshot(shot):
+        log.error("已保存失败现场截图: %s", shot)
     raise uia.UIAError(
         "右键点击后未检测到工具栏「%s」，请确认桌宠未被其他窗口遮挡，"
-        "并检查 config.TOOLBAR_CLICK_RATIOS 是否命中宠物身体。" % config.UIA_MENU_FEED
+        "并检查 config.TOOLBAR_CLICK_RATIOS 是否命中宠物身体。失败现场截图见 %s"
+        % (config.UIA_MENU_FEED, shot)
     )
 
 
