@@ -557,7 +557,12 @@ def _native_handle(control) -> int:
 
 
 def _force_foreground(hwnd: int) -> None:
-    """用 AttachThreadInput 绕过 Windows 前台限制，把窗口置前。"""
+    """用 AttachThreadInput + 模拟 Alt 键绕过 Windows 前台限制，把窗口置前。
+
+    SetForegroundWindow 只在调用线程属于前台进程时才生效，否则被 Windows 静默拒绝。
+    这里先用 AttachThreadInput 把本线程附着到前台线程取得前台权限；若仍失败，
+    再模拟一次 Alt 键（公认可靠的解除前台锁定手段）后重试，最大化激活成功率。
+    """
     try:
         import ctypes
 
@@ -574,5 +579,10 @@ def _force_foreground(hwnd: int) -> None:
         finally:
             if attached:
                 user32.AttachThreadInput(cur, fg_tid, False)
+        # 兜底：若仍未成为前台（被前台锁定拒绝），模拟一次 Alt 键解除锁定后重试
+        if user32.GetForegroundWindow() != hwnd:
+            user32.keybd_event(0x12, 0, 0, 0)   # 按下 Alt
+            user32.keybd_event(0x12, 0, 2, 0)   # 释放 Alt（KEYEVENTF_KEYUP）
+            user32.SetForegroundWindow(hwnd)
     except Exception as e:  # noqa: BLE001
         log.debug("强制置前失败: %s", e)

@@ -52,6 +52,10 @@ def open_toolbar(win=None) -> None:
     """
     if win is None:
         win = ensure_vpet()
+    # 关键：无论工具栏是否已显示，先把 VPet 主窗口置前。
+    # VPet 桌宠不是置顶窗口时会被文件资源管理器等普通窗口遮挡；若不置前，
+    # 后续对「投喂」等菜单项的点击会落到遮挡窗口上（子菜单不展开、还会误激活遮挡窗口）。
+    uia.activate_window(win)
     # 工具栏顶级菜单项（投喂）在 UIA 里 ControlType 异常，只有 MSAA Role=MenuItem 可读
     # （影刀元素库对「投喂/互动」走 acc 框架即此原因）。用双通道检测，避免误判工具栏未显示。
     if uia.menu_item_exists(config.PROCESS_NAME, config.UIA_MENU_FEED):
@@ -88,9 +92,20 @@ def open_toolbar(win=None) -> None:
     )
 
 
-def _click_menu(name: str, timeout: float = None) -> None:
-    """点击工具栏上的菜单项（按 Name 匹配；子菜单项可能在弹窗中，跨窗口 + UIA/MSAA 双通道查找）。"""
+def _click_menu(name: str, timeout: float = None, ensure_front: bool = False) -> None:
+    """点击工具栏上的菜单项（按 Name 匹配；子菜单项可能在弹窗中，跨窗口 + UIA/MSAA 双通道查找）。
+
+    ensure_front=True 用于顶层菜单项（投喂/互动）：它们位于 VPet 主窗口的工具栏上，
+    点击前必须先把主窗口置前，否则被其他窗口遮挡时点击会落到遮挡窗口上。
+    子菜单项（药品/工作）是在点击顶层菜单项后弹出的 Popup，此时 VPet 已在前台，
+    无需重复置前（重复 SetForegroundWindow 反而可能使子菜单弹窗失焦收起）。
+    """
     timeout = timeout or config.WAIT_TIMEOUT
+    if ensure_front:
+        win = ensure_vpet()
+        log.info("点击前置前 VPet 主窗口")
+        uia.activate_window(win)
+        wait(config.ACTION_DELAY)
     menu = uia.find_menu_item(config.PROCESS_NAME, name, timeout=timeout)
     log.info("点击菜单项: %s", name)
     uia.click_control(menu, activate=False, target_name=name)
@@ -104,8 +119,8 @@ def open_drug_shop() -> object:
     """打开"更好买"商店的药品分类，返回商店窗口控件。"""
     win = ensure_vpet()
     open_toolbar(win)
-    _click_menu(config.UIA_MENU_FEED)   # 投喂
-    _click_menu(config.UIA_MENU_DRUG)   # 药品
+    _click_menu(config.UIA_MENU_FEED, ensure_front=True)   # 投喂（顶层，点击前置前）
+    _click_menu(config.UIA_MENU_DRUG)                      # 药品（子菜单）
     shop = uia.find_window(config.SHOP_TITLE_CONTAINS, config.PROCESS_NAME)
     # 打开后商店可能不在前台，先置前再操作
     uia.activate_window(shop)
@@ -117,8 +132,8 @@ def open_work_panel() -> object:
     """打开工作面板窗口，返回窗口控件。"""
     win = ensure_vpet()
     open_toolbar(win)
-    _click_menu(config.UIA_MENU_INTERACT)  # 互动
-    _click_menu("工作")                     # 工作
+    _click_menu(config.UIA_MENU_INTERACT, ensure_front=True)  # 互动（顶层，点击前置前）
+    _click_menu("工作")                                        # 工作（子菜单）
     panel = uia.find_window(config.WORK_PANEL_TITLE, config.PROCESS_NAME)
     # 面板可能不在前台，先置前再操作
     uia.activate_window(panel)
