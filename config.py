@@ -11,6 +11,23 @@ import os
 import sys
 
 # ---------------------------------------------------------------------------
+# 依赖兼容：屏蔽 cv2（OpenCV），避免 numpy 2.x 与旧版 opencv 的 C-ABI 冲突
+# ---------------------------------------------------------------------------
+# 本项目的图像识别已用 numpy(FFT) + Pillow 替代 OpenCV，代码本身完全不依赖 cv2。
+# 但 pyautogui 的传递依赖 pyscreeze 会在 import 时尝试 `import cv2` 作为可选加速后端
+# （pyscreeze 源码：`try: import cv2; except ImportError: pass`）。
+# 若用户机器上残留了用 numpy 1.x 编译的旧版 opencv-python，而 numpy 已升级到 2.x，
+# 则 `import cv2` 会抛出：
+#     RuntimeError: module compiled against ABI version 0x1000009
+#                    but this version of numpy is 0x2000000
+# 该异常是 RuntimeError 而非 ImportError，pyscreeze 捕获不到，导致 `import pyautogui`
+# 整体失败——表现为界面按钮点击后后台线程崩溃、无响应。
+# 这里在程序最早阶段把 cv2 从 sys.modules 屏蔽：当模块值为 None 时，`import cv2`
+# 会按 Python 标准行为抛出 ImportError，pyscreeze 即可捕获并干净地退回 PIL 后端。
+if "cv2" not in sys.modules:
+    sys.modules["cv2"] = None
+
+# ---------------------------------------------------------------------------
 # 路径
 # ---------------------------------------------------------------------------
 # 项目根目录：PyInstaller 打包（单文件）后资源被解压到 sys._MEIPASS，

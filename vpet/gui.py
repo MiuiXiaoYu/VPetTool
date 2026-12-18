@@ -220,6 +220,15 @@ class VPetToolApp:
             )
             self.status_var.set("提示：缺少依赖")
             return
+        except RuntimeError as e:
+            # numpy 2.x 与旧版 opencv 的 ABI 冲突会抛 RuntimeError。
+            # config 已屏蔽 cv2 规避，这里是双保险：若仍触发，给出明确指引而非静默崩溃。
+            self._append_log(
+                "ERROR", "numpy 与 OpenCV 版本冲突，请执行：pip uninstall -y opencv-python opencv-python-headless"
+            )
+            self._append_log("ERROR", "详情：%s" % e)
+            self.status_var.set("提示：依赖冲突")
+            return
 
     # ------------------------------------------------------------------
     # 事件轮询（把队列里的日志/完成信号回传主线程）

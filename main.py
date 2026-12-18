@@ -23,6 +23,16 @@ def _setup_logging(verbose: bool):
     )
 
 
+def _print_abi_hint(err):
+    """打印 numpy 与旧版 OpenCV 的 C-ABI 冲突解决提示。"""
+    print("错误：检测到 numpy 与已安装的 OpenCV 版本不兼容（C-ABI 冲突）。", file=sys.stderr)
+    print("  报错信息: %s" % err, file=sys.stderr)
+    print("  解决办法（任选其一）：", file=sys.stderr)
+    print("  1. 卸载旧版 OpenCV: pip uninstall -y opencv-python opencv-python-headless", file=sys.stderr)
+    print('  2. 将 numpy 降到 1.x: pip install "numpy<2"', file=sys.stderr)
+    print("  处理完后重新运行本程序。", file=sys.stderr)
+
+
 def _check_env():
     """检查运行环境（Windows + 依赖），给出友好报错。"""
     if sys.platform != "win32":
@@ -37,6 +47,11 @@ def _check_env():
     except ImportError as e:
         print(f"错误：缺少依赖 {e.name}。请先执行: pip install -r requirements.txt",
               file=sys.stderr)
+        sys.exit(1)
+    except RuntimeError as e:
+        # numpy 2.x 与旧版 opencv 的 ABI 冲突会抛 RuntimeError。
+        # 正常情况下 config.py 已屏蔽 cv2 规避此问题，这里作为双保险兜底提示。
+        _print_abi_hint(e)
         sys.exit(1)
 
 
@@ -70,9 +85,9 @@ def main(argv=None):
         return
 
     _setup_logging(args.verbose)
+    import config  # 先 import config：触发 cv2 屏蔽，避免 numpy 2.x + 旧 opencv 的 ABI 冲突
     _check_env()
 
-    import config
     from vpet import app
 
     if args.command == "auto":
