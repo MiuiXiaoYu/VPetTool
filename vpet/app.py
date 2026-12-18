@@ -93,7 +93,7 @@ def _click_menu(name: str, timeout: float = None) -> None:
     timeout = timeout or config.WAIT_TIMEOUT
     menu = uia.find_menu_item(config.PROCESS_NAME, name, timeout=timeout)
     log.info("点击菜单项: %s", name)
-    uia.click_control(menu, activate=False)
+    uia.click_control(menu, activate=False, target_name=name)
     wait(config.ACTION_DELAY)
 
 

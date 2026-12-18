@@ -424,11 +424,67 @@ def _control_type_key(control_type: str) -> str:
     return control_type
 
 
-def click_control(control, button: str = "left", activate: bool = True) -> None:
+def _text_center(control, target_name: Optional[str] = None):
+    """在控件后代中找文本元素，返回其矩形中心 (x, y) 或 None。
+
+    影刀元素库显示：VPet 菜单项（投喂/药品/工作…）都是 MenuItem 下挂一个
+    Text/StaticText 子元素。菜单项本身经自定义样式渲染，其 BoundingRectangle 可能
+    覆盖整段菜单栏，中心点会点偏；而文本子元素的矩形精确覆盖文字，是最可靠的点击目标。
+    """
+    auto = _auto()
+    best = None
+    try:
+        for c, _depth in auto.WalkControl(control, includeTop=False):
+            try:
+                if c.ControlTypeName not in ("TextControl", "EditControl"):
+                    continue
+                nm = (c.Name or "").strip()
+                if target_name is not None and nm != target_name:
+                    continue
+                r = c.BoundingRectangle
+                w, h = r.width(), r.height()
+                if w <= 0 or h <= 0:
+                    continue
+                area = w * h
+                # 取面积最小的文本元素（更贴近菜单项本身，避免整段文本块）
+                if best is None or area < best[0]:
+                    best = (area, int(r.xcenter()), int(r.ycenter()))
+            except Exception:
+                continue
+    except Exception:  # noqa: BLE001
+        pass
+    return (best[1], best[2]) if best else None
+
+
+def _best_click_point(control, target_name: Optional[str] = None):
+    """返回控件的最佳点击坐标 (x, y)。
+
+    优先级：① 文本子元素中心（最精确）→ ② GetClickablePoint（注意库返回三元组
+    (x, y, gotClickable)）→ ③ 控件自身 BoundingRectangle 中心。
+    """
+    pt = _text_center(control, target_name)
+    if pt is not None:
+        return pt
+    try:
+        x, y, got = control.GetClickablePoint()
+        if got and x > 0 and y > 0:
+            return int(x), int(y)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        r = control.BoundingRectangle
+        return int(r.xcenter()), int(r.ycenter())
+    except Exception:  # noqa: BLE001
+        return 0, 0
+
+
+def click_control(control, button: str = "left", activate: bool = True,
+                  target_name: Optional[str] = None) -> None:
     """把 UIA 控件转成真实鼠标点击。
 
     activate=False 用于菜单项：菜单/子菜单是已展开的瞬时弹窗，此时若再 SetForegroundWindow
     反而可能使其失焦收起，故直接按屏幕坐标点击即可（窗口在 open_toolbar 阶段已置前）。
+    target_name：菜单项名称，用于优先定位其文本子元素获得精确点击坐标。
     """
     from .screen import click
 
@@ -436,15 +492,13 @@ def click_control(control, button: str = "left", activate: bool = True) -> None:
         # 先激活控件所在窗口：被遮挡/最小化时，直接点屏幕坐标会点空或点错窗口
         activate_window(control)
 
+    x, y = _best_click_point(control, target_name)
     try:
-        x, y = control.GetClickablePoint()
-        click(int(x), int(y), button=button)
+        ct = control.ControlTypeName
     except Exception:  # noqa: BLE001
-        # 兜底：用控件矩形中心点
-        rect = control.BoundingRectangle
-        cx = int(rect.left + rect.width() / 2)
-        cy = int(rect.top + rect.height() / 2)
-        click(cx, cy, button=button)
+        ct = "?"
+    log.info("点击控件 %s(%s) @(%d, %d)", ct, target_name or "", x, y)
+    click(int(x), int(y), button=button)
 
 
 def get_rect(control):

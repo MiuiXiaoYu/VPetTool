@@ -24,13 +24,15 @@ class FakeControl:
     """模拟 uiautomation.Control 的最小接口。"""
 
     def __init__(self, type_name, name="", automation_id="", role=None, children=None,
-                 process_id=None):
+                 process_id=None, rect=None, clickable=None):
         self.ControlTypeName = type_name
         self._name = name
         self.AutomationId = automation_id
         self._role = role
         self._children = children or []
         self._process_id = process_id
+        self._rect = rect  # FakeRect 或 None
+        self._clickable = clickable  # 三元组 (x, y, got) 或 None
 
     @property
     def Name(self):
@@ -40,6 +42,13 @@ class FakeControl:
     def ProcessId(self):
         return self._process_id
 
+    @property
+    def BoundingRectangle(self):
+        return self._rect or FakeRect(0, 0, 10, 10)
+
+    def GetClickablePoint(self):
+        return self._clickable if self._clickable is not None else (0, 0, False)
+
     def GetLegacyIAccessiblePattern(self):
         if self._role is None:
             return None
@@ -47,6 +56,25 @@ class FakeControl:
 
     def GetChildren(self):
         return self._children
+
+
+class FakeRect:
+    """模拟 uiautomation.Rect。"""
+
+    def __init__(self, left, top, right, bottom):
+        self.left, self.top, self.right, self.bottom = left, top, right, bottom
+
+    def width(self):
+        return self.right - self.left
+
+    def height(self):
+        return self.bottom - self.top
+
+    def xcenter(self):
+        return (self.left + self.right) / 2
+
+    def ycenter(self):
+        return (self.top + self.bottom) / 2
 
 
 def _make_fake_auto(root_children):
@@ -125,6 +153,34 @@ class TestScanMenuUnpack(unittest.TestCase):
         with mock.patch.object(uia_client, "get_process_pids", return_value=[999]):
             sys.modules["uiautomation"] = _make_fake_auto([top])
             self.assertIsNone(uia_client._scan_menu_item("x", "投喂"))
+
+
+class TestBestClickPoint(unittest.TestCase):
+    def test_prefers_text_child_center(self):
+        """菜单项文字子元素应优先于控件自身矩形中心作为点击目标。"""
+        sys.modules["uiautomation"] = _make_fake_auto([])
+        # 菜单项矩形较大（整段菜单栏 200×60），文字子元素很小（60×30）
+        menu = FakeControl(
+            "MenuItemControl", "投喂", rect=FakeRect(0, 0, 200, 60),
+            children=[FakeControl("TextControl", "投喂", rect=FakeRect(10, 10, 70, 40))],
+        )
+        x, y = uia_client._best_click_point(menu, "投喂")
+        self.assertEqual((x, y), (40, 25))  # 文字中心，而非 (100, 30)
+
+    def test_falls_back_to_rect_center_when_no_text(self):
+        """没有文本子元素时，回退到控件矩形中心。"""
+        sys.modules["uiautomation"] = _make_fake_auto([])
+        menu = FakeControl("MenuItemControl", "投喂", rect=FakeRect(0, 0, 200, 60))
+        x, y = uia_client._best_click_point(menu, "投喂")
+        self.assertEqual((x, y), (100, 30))
+
+    def test_get_clickable_point_unpacks_triplet(self):
+        """GetClickablePoint 返回三元组 (x, y, got)，解包后坐标应正确。"""
+        sys.modules["uiautomation"] = _make_fake_auto([])
+        ctrl = FakeControl("ButtonControl", "购买", rect=FakeRect(0, 0, 10, 10),
+                           clickable=(123, 456, True))
+        x, y = uia_client._best_click_point(ctrl)
+        self.assertEqual((x, y), (123, 456))
 
 
 if __name__ == "__main__":
