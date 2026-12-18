@@ -262,46 +262,106 @@ def wait_control_anywhere(process_name, control_type, name=None, automation_id=N
     return False
 
 
-def find_menu_item(process_name: str, name: str, timeout: float = 15.0):
+def _scan_menu_item(process_name: str, name: str):
     """
-    在目标进程所有顶层窗口中查找菜单项（带超时轮询）。
+    单次扫描：在目标进程全部顶层窗口中查找菜单项。
 
-    先按标准 UIA MenuItemControl 查找（名称走 UIA/MSAA 双通道）；若找不到，再按
-    LegacyIAccessible Role=MenuItem 兜底，兼容自定义样式工具栏菜单 ControlType 异常的情况。
+    同时走两条通道，缺一不可——VPet 工具栏的顶级菜单项（投喂/互动）经自定义样式渲染，
+    在 UIA 里 ControlType 常不是 MenuItemControl、Name 也可能为空，只有 MSAA
+    （LegacyIAccessible，Role=MenuItem）能稳定读到 acc-name（影刀元素库对「投喂/互动」
+    正是走 acc 框架）；而子菜单项（药品/工作）则走 UIA。因此合并遍历才能两者通吃：
+      1. UIA 的 MenuItemControl + 名称匹配（名称走 UIA/MSAA 双通道）
+      2. MSAA LegacyIAccessible Role=MenuItem(0xC) + 名称匹配
     """
-    # 第一优先：标准 UIA MenuItemControl
-    try:
-        return find_control_anywhere(process_name, "MenuItemControl", name=name, timeout=timeout)
-    except UIAError:
-        pass
-
-    # 兜底：按 MSAA Role=MenuItem(0xC) 匹配名称
     auto = _auto()
     pids = get_process_pids(process_name)
+    root = auto.GetRootControl()
+    for top in root.GetChildren():
+        try:
+            if top.ProcessId not in pids:
+                continue
+        except Exception:
+            continue
+        for c in auto.WalkControl(top, includeTop=True):
+            try:
+                # 通道 1：UIA MenuItemControl
+                if c.ControlTypeName == "MenuItemControl" and _matches_name(c, name):
+                    return c
+                # 通道 2：MSAA Role=MenuItem（兼容自定义样式工具栏顶级菜单项）
+                legacy = c.GetLegacyIAccessiblePattern()
+                if legacy is not None and legacy.Role == 0xC and _matches_name(c, name):
+                    return c
+            except Exception:
+                continue
+    return None
+
+
+def find_menu_item(process_name: str, name: str, timeout: float = 15.0):
+    """在目标进程所有顶层窗口中查找菜单项（带超时轮询，UIA + MSAA 双通道合并遍历）。"""
     deadline = time.time() + timeout
     last_err = None
     while time.time() < deadline:
         try:
-            root = auto.GetRootControl()
-            for top in root.GetChildren():
-                try:
-                    if top.ProcessId not in pids:
-                        continue
-                except Exception:
-                    continue
-                for c in auto.WalkControl(top, includeTop=True):
-                    try:
-                        legacy = c.GetLegacyIAccessiblePattern()
-                        if legacy is None or legacy.Role != 0xC:  # 0xC = MenuItem
-                            continue
-                        if _matches_name(c, name):
-                            return c
-                    except Exception:
-                        continue
+            c = _scan_menu_item(process_name, name)
+            if c is not None:
+                return c
         except Exception as e:  # noqa: BLE001
             last_err = e
         time.sleep(0.3)
     raise UIAError(f"未找到菜单项 {name}。最后错误: {last_err}")
+
+
+def menu_item_exists(process_name: str, name: str) -> bool:
+    """立即检测菜单项是否存在（UIA + MSAA 双通道，不抛异常）。"""
+    try:
+        return _scan_menu_item(process_name, name) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def wait_menu_item(process_name: str, name: str, timeout: float = 1.0) -> bool:
+    """在 timeout 内轮询等待菜单项出现，返回是否找到（不抛异常）。"""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if menu_item_exists(process_name, name):
+            return True
+        time.sleep(0.15)
+    return False
+
+
+def list_menu_items(process_name: str) -> List[str]:
+    """列出目标进程当前所有可识别的菜单项名称（UIA + MSAA），用于失败诊断。"""
+    auto = _auto()
+    pids = get_process_pids(process_name)
+    result: List[str] = []
+    try:
+        root = auto.GetRootControl()
+        for top in root.GetChildren():
+            try:
+                if top.ProcessId not in pids:
+                    continue
+            except Exception:
+                continue
+            for c in auto.WalkControl(top, includeTop=True):
+                try:
+                    names = []
+                    if c.ControlTypeName == "MenuItemControl":
+                        n = (c.Name or "").strip()
+                        if n:
+                            names.append("UIA:" + n)
+                    legacy = c.GetLegacyIAccessiblePattern()
+                    if legacy is not None and legacy.Role == 0xC:
+                        n = (legacy.Name or "").strip()
+                        if n:
+                            names.append("MSAA:" + n)
+                    for n in names:
+                        if n not in result:
+                            result.append(n)
+                except Exception:
+                    continue
+    except Exception:  # noqa: BLE001
+        pass
+    return result
 
 
 def find_all_by_name(parent, control_type: str, name: str) -> List[object]:

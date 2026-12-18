@@ -51,8 +51,9 @@ def open_toolbar(win=None) -> None:
     """
     if win is None:
         win = ensure_vpet()
-    # 工具栏菜单项可能暴露在弹窗(MSAA MenuPopup)中，跨进程全部顶层窗口 + UIA/MSAA 双通道检测
-    if uia.control_exists_anywhere(config.PROCESS_NAME, "MenuItemControl", name=config.UIA_MENU_FEED):
+    # 工具栏顶级菜单项（投喂）在 UIA 里 ControlType 异常，只有 MSAA Role=MenuItem 可读
+    # （影刀元素库对「投喂/互动」走 acc 框架即此原因）。用双通道检测，避免误判工具栏未显示。
+    if uia.menu_item_exists(config.PROCESS_NAME, config.UIA_MENU_FEED):
         log.debug("工具栏已显示，跳过点击")
         return
     # 工具栏由 VPet 的 MainGrid 右键事件切换显隐，必须点中宠物身体（可见像素）才生效，
@@ -65,12 +66,14 @@ def open_toolbar(win=None) -> None:
         uia.activate_window(win)
         log.info("右键点击桌宠打开工具栏 @(%d, %d)", x, y)
         right_click(x, y)
-        if uia.wait_control_anywhere(
-            config.PROCESS_NAME, "MenuItemControl", name=config.UIA_MENU_FEED,
+        if uia.wait_menu_item(
+            config.PROCESS_NAME, config.UIA_MENU_FEED,
             timeout=config.TOOLBAR_APPEAR_TIMEOUT,
         ):
             return
-    # 所有候选位置均未唤出工具栏：可能窗口被遮挡或桌宠形态特殊
+    # 所有候选位置均未唤出工具栏：可能窗口被遮挡、桌宠形态特殊，或菜单项暴露方式异常
+    found = uia.list_menu_items(config.PROCESS_NAME)
+    log.error("检测失败，当前进程可识别的菜单项: %s", found if found else "（无）")
     raise uia.UIAError(
         "右键点击后未检测到工具栏「%s」，请确认桌宠未被其他窗口遮挡，"
         "并检查 config.TOOLBAR_CLICK_RATIOS 是否命中宠物身体。" % config.UIA_MENU_FEED
