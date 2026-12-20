@@ -24,7 +24,7 @@ class FakeControl:
     """模拟 uiautomation.Control 的最小接口。"""
 
     def __init__(self, type_name, name="", automation_id="", role=None, children=None,
-                 process_id=None, rect=None, clickable=None):
+                 process_id=None, rect=None, clickable=None, msaa_name=None):
         self.ControlTypeName = type_name
         self._name = name
         self.AutomationId = automation_id
@@ -33,6 +33,8 @@ class FakeControl:
         self._process_id = process_id
         self._rect = rect  # FakeRect 或 None
         self._clickable = clickable  # 三元组 (x, y, got) 或 None
+        # MSAA acc-name 可与 UIA Name 分离（VPet 工具栏菜单项正是 UIA Name 为空、仅 acc-name 有值）
+        self._msaa_name = msaa_name if msaa_name is not None else name
 
     @property
     def Name(self):
@@ -52,7 +54,7 @@ class FakeControl:
     def GetLegacyIAccessiblePattern(self):
         if self._role is None:
             return None
-        return types.SimpleNamespace(Role=self._role, Name=self._name)
+        return types.SimpleNamespace(Role=self._role, Name=self._msaa_name)
 
     def GetChildren(self):
         return self._children
@@ -134,16 +136,22 @@ class TestScanMenuUnpack(unittest.TestCase):
             self.assertIsNotNone(found)
             self.assertEqual(found.Name, "投喂")
 
-    def test_scan_menu_item_finds_by_msaa_role(self):
-        """解包正确时，_scan_menu_item 应能找到 MSAA Role=MenuItem 的「投喂」。"""
+    def test_scan_menu_item_finds_via_msaa_acc_name(self):
+        """MenuItemControl 的 UIA Name 为空、仅 MSAA acc-name 有值时，仍应能找到「投喂」。
+
+        这是 VPet 工具栏菜单项的真实暴露方式：ControlType 是 MenuItemControl
+        （v1.2.8 实测日志「点击控件 MenuItemControl(投喂)」可证），但经自定义样式
+        渲染后 UIA Name 为空，只有 LegacyIAccessible(acc-name) 可读。
+        """
         from unittest import mock
-        # UIA 里 ControlType 异常（非 MenuItemControl），仅 MSAA 可读
         top = FakeControl("WindowControl", process_id=999,
-                          children=[FakeControl("CustomControl", "投喂", role=0xC)])
+                          children=[FakeControl("MenuItemControl", "", role=0xC,
+                                                msaa_name="投喂")])
         with mock.patch.object(uia_client, "get_process_pids", return_value=[999]):
             sys.modules["uiautomation"] = _make_fake_auto([top])
             found = uia_client._scan_menu_item("x", "投喂")
             self.assertIsNotNone(found)
+            self.assertEqual(found._msaa_name, "投喂")
 
     def test_scan_menu_item_returns_none_when_absent(self):
         """没有菜单项时应返回 None（而非抛异常或误报）。"""

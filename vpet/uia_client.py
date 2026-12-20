@@ -270,14 +270,18 @@ def wait_control_anywhere(process_name, control_type, name=None, automation_id=N
 
 def _scan_menu_item(process_name: str, name: str):
     """
-    单次扫描：在目标进程全部顶层窗口中查找菜单项。
+    单次扫描：在目标进程全部顶层窗口中查找指定名称的菜单项。
 
-    同时走两条通道，缺一不可——VPet 工具栏的顶级菜单项（投喂/互动）经自定义样式渲染，
-    在 UIA 里 ControlType 常不是 MenuItemControl、Name 也可能为空，只有 MSAA
-    （LegacyIAccessible，Role=MenuItem）能稳定读到 acc-name（影刀元素库对「投喂/互动」
-    正是走 acc 框架）；而子菜单项（药品/工作）则走 UIA。因此合并遍历才能两者通吃：
-      1. UIA 的 MenuItemControl + 名称匹配（名称走 UIA/MSAA 双通道）
-      2. MSAA LegacyIAccessible Role=MenuItem(0xC) + 名称匹配
+    【性能关键】只对 MenuItemControl 做名称匹配。_matches_name 内部已经会按需查询
+    MSAA(LegacyIAccessible) 的 acc-name 兜底——VPet 工具栏顶级菜单项（投喂/互动）
+    经自定义样式渲染后 UIA 的 Name 可能为空，但 ControlType 仍是 MenuItemControl
+    （v1.2.8 实测日志「点击控件 MenuItemControl(投喂)」可证），因此名称匹配一条路径
+    即可覆盖。
+
+    绝不能对每个控件都调用 GetLegacyIAccessiblePattern()：那是跨进程 COM 调用，
+    VPet 主窗口控件树有数百节点，逐个查 MSAA 会把单次扫描拖慢到 2 秒以上，
+    导致 open_toolbar 在 2.5s 检测超时内扫不完 → 误判工具栏未弹出 → 再次右键把
+    刚展开的工具栏 toggle 回隐藏，表现为「唤不出菜单栏」。
     """
     auto = _auto()
     pids = get_process_pids(process_name)
@@ -290,12 +294,7 @@ def _scan_menu_item(process_name: str, name: str):
             continue
         for c, _depth in auto.WalkControl(top, includeTop=True):
             try:
-                # 通道 1：UIA MenuItemControl
                 if c.ControlTypeName == "MenuItemControl" and _matches_name(c, name):
-                    return c
-                # 通道 2：MSAA Role=MenuItem（兼容自定义样式工具栏顶级菜单项）
-                legacy = c.GetLegacyIAccessiblePattern()
-                if legacy is not None and legacy.Role == 0xC and _matches_name(c, name):
                     return c
             except Exception:
                 continue
@@ -350,19 +349,18 @@ def list_menu_items(process_name: str) -> List[str]:
                 continue
             for c, _depth in auto.WalkControl(top, includeTop=True):
                 try:
-                    names = []
-                    if c.ControlTypeName == "MenuItemControl":
-                        n = (c.Name or "").strip()
-                        if n:
-                            names.append("UIA:" + n)
+                    # 只对 MenuItemControl 查询 MSAA acc-name，避免对全树每个控件
+                    # 做跨进程 COM 调用拖慢诊断（与 _scan_menu_item 同理）。
+                    if c.ControlTypeName != "MenuItemControl":
+                        continue
+                    n = (c.Name or "").strip()
+                    if n and n not in result:
+                        result.append("UIA:" + n)
                     legacy = c.GetLegacyIAccessiblePattern()
-                    if legacy is not None and legacy.Role == 0xC:
+                    if legacy is not None:
                         n = (legacy.Name or "").strip()
-                        if n:
-                            names.append("MSAA:" + n)
-                    for n in names:
-                        if n not in result:
-                            result.append(n)
+                        if n and ("MSAA:" + n) not in result:
+                            result.append("MSAA:" + n)
                 except Exception:
                     continue
     except Exception:  # noqa: BLE001
@@ -390,12 +388,14 @@ def dump_tree(process_name: str, max_nodes: int = 300) -> List[str]:
                     ct = c.ControlTypeName or "?"
                     name = (c.Name or "").strip()
                     role = ""
-                    try:
-                        legacy = c.GetLegacyIAccessiblePattern()
-                        if legacy is not None and legacy.Role:
-                            role = f" role=0x{legacy.Role:X}"
-                    except Exception:
-                        pass
+                    # 只对菜单类控件查询 MSAA Role，避免全树逐控件 COM 调用拖慢诊断。
+                    if ct in ("MenuControl", "MenuItemControl"):
+                        try:
+                            legacy = c.GetLegacyIAccessiblePattern()
+                            if legacy is not None and legacy.Role:
+                                role = f" role=0x{legacy.Role:X}"
+                        except Exception:
+                            pass
                     if name or role or ct in ("MenuControl", "MenuItemControl"):
                         result.append(f"{ct}{role}:{name}")
                 except Exception:

@@ -71,6 +71,8 @@ def open_toolbar(win=None) -> None:
         uia.activate_window(win)
         log.info("右键点击桌宠打开工具栏 @(%d, %d)", x, y)
         right_click(x, y)
+        # 等工具栏渲染完成再检测，避免「扫描早于渲染」漏掉刚展开的菜单项。
+        wait(config.ACTION_DELAY)
         if uia.wait_menu_item(
             config.PROCESS_NAME, config.UIA_MENU_FEED,
             timeout=config.TOOLBAR_APPEAR_TIMEOUT,
