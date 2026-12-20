@@ -172,25 +172,57 @@ def close_shop(shop=None) -> None:
 # ---------------------------------------------------------------------------
 # 商店翻页（图像识别导航图标）
 # ---------------------------------------------------------------------------
+def _pagination_region(shop):
+    """返回商店翻页栏的屏幕搜索区域 (left, top, width, height)，shop 为 None 时返回 None。
+
+    翻页栏固定在商店窗口底部一行（Pagination + 页码跳转 + 一次购买），高度约 40~50px。
+    把匹配限制在窗口底部 50px 内，避免全屏搜索误命中侧边栏「升序/降序」箭头、
+    商品卡片图标等相似图案（这些图案在多尺度缩放下会与翻页箭头产生假匹配）。
+    """
+    if shop is None:
+        return None
+    try:
+        l, t, r, b = uia.get_rect(shop)
+    except Exception:  # noqa: BLE001
+        return None
+    return (l, b - 50, r - l, 50)
+
+
 def _next_page_available(shop=None) -> bool:
-    """判断商店"下一页"是否可用（通过找 next_enabled 图标）。"""
+    """判断商店"下一页"是否可用。
+
+    翻页按钮是 RepeatButton，其「启用/禁用」仅体现在箭头灰度差异（黑 vs 灰）。
+    单一阈值会因交叉匹配（黑箭头模板也能匹配灰箭头按钮，约 0.87）而误判，
+    这里同时匹配「启用(黑)」与「禁用(灰)」两个模板并比较置信度：启用更高则有下一页，
+    禁用更高则已到末页。配合翻页栏区域搜索，排除相似图标的干扰。
+    """
     if shop is not None:
         uia.activate_window(shop)
-    tpl = load_template(_nav_path("next_enabled.png"))
-    return find_on_screen(
-        tpl, config.MATCH_THRESHOLD,
-        scale_min=config.SCALE_MIN, scale_max=config.SCALE_MAX,
-        scale_steps=config.SCALE_STEPS,
-    ) is not None
+    region = _pagination_region(shop)
+    kw = dict(scale_min=config.SCALE_MIN, scale_max=config.SCALE_MAX,
+              scale_steps=config.SCALE_STEPS)
+    # 低阈值仅用于确认「找到了翻页按钮」，真正的启用/禁用靠两模板置信度比较
+    enabled = find_on_screen(load_template(_nav_path("next_enabled.png")), 0.6,
+                             region=region, **kw)
+    disabled = find_on_screen(load_template(_nav_path("next_disabled.png")), 0.6,
+                              region=region, **kw)
+    if enabled is None and disabled is None:
+        return False  # 没找到翻页按钮
+    if enabled is None:
+        return False  # 只有禁用态 → 无下一页
+    if disabled is None:
+        return True  # 只有启用态 → 有下一页
+    return enabled[2] > disabled[2]
 
 
 def _click_next_page(shop=None) -> bool:
     """点击"下一页"，返回是否成功。"""
     if shop is not None:
         uia.activate_window(shop)
+    region = _pagination_region(shop)
     tpl = load_template(_nav_path("next_enabled.png"))
     pos = find_on_screen(
-        tpl, config.MATCH_THRESHOLD,
+        tpl, config.MATCH_THRESHOLD, region=region,
         scale_min=config.SCALE_MIN, scale_max=config.SCALE_MAX,
         scale_steps=config.SCALE_STEPS,
     )

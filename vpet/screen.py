@@ -19,11 +19,31 @@ def _screenshot_rgb() -> np.ndarray:
     return np.array(img)
 
 
-def find_on_screen(template, threshold, **scale_kwargs) -> Optional[Tuple[int, int, float]]:
-    """对当前屏幕做一次模板匹配，返回 (x, y, confidence) 或 None。"""
+def find_on_screen(template, threshold, region=None, **scale_kwargs) -> Optional[Tuple[int, int, float]]:
+    """对当前屏幕做一次模板匹配，返回 (x, y, confidence) 或 None。
+
+    region: 可选搜索区域 (left, top, width, height)，把匹配限制在指定矩形内，
+    既避免全屏搜索误命中相似图案，也显著加快速度。返回坐标仍是全屏坐标。
+    """
     from .vision import match_template
 
     screen = _screenshot_rgb()
+    if region is not None:
+        left, top, width, height = region
+        h, w = screen.shape[:2]
+        # 边界保护：裁剪区超出屏幕时收缩
+        left = max(0, int(left))
+        top = max(0, int(top))
+        width = min(int(width), w - left)
+        height = min(int(height), h - top)
+        if width <= 0 or height <= 0:
+            return None
+        sub = screen[top:top + height, left:left + width]
+        r = match_template(sub, template, threshold, **scale_kwargs)
+        if r is None:
+            return None
+        x, y, conf = r
+        return (left + x, top + y, conf)
     return match_template(screen, template, threshold, **scale_kwargs)
 
 

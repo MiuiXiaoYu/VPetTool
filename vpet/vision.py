@@ -132,7 +132,12 @@ def match_template(
 
         # 5) 归一化相关系数
         denom = np.sqrt(sum_sq_dev) * tn
-        score = np.where(denom > 1e-9, r / denom, 0.0)
+        # 平坦区域（窗口内灰度方差极小）的 NCC 是 0/0 无定义，会产生假高置信度
+        # （例如纯色桌面背景上的分数能爆到 9+，掩盖真实匹配）。这类窗口直接判 0 分，
+        # 只保留有足够纹理的区域参与匹配。灰度方差下限取 1.0 已足够区分纯色与按钮/图标。
+        min_sum_sq_dev = 1.0 * n  # 等价于窗口内平均灰度方差 >= 1.0
+        with np.errstate(divide="ignore", invalid="ignore"):
+            score = np.where(sum_sq_dev > min_sum_sq_dev, r / denom, 0.0)
         idx = np.unravel_index(np.argmax(score), score.shape)
         conf = float(score[idx])
         if conf >= threshold and (best is None or conf > best[0]):

@@ -121,5 +121,42 @@ class TestFindDrug(unittest.TestCase):
         self.assertAlmostEqual(y, 300, delta=5)
 
 
+class TestMatchFlatRegion(unittest.TestCase):
+    """回归：平坦区域（低方差窗口）的 NCC 不得产生假高置信度匹配。
+
+    背景：NCC 在纯色/低纹理窗口上是 0/0 无定义，未加保护时会数值爆炸
+    （置信度可到 9+，远超理论上限 1），掩盖真实匹配、导致模板匹配点错位置。
+    """
+
+    def test_flat_screen_no_false_high_confidence(self):
+        """纯色屏幕上，匹配置信度必须在 [-1, 1] 内，不得爆表。"""
+        tpl = load_template(os.path.join(config.NAV_DIR, "next_enabled.png"))
+        flat = np.full((400, 600, 3), 240, dtype=np.uint8)
+        res = match_template(
+            flat, tpl, 0.0,
+            scale_min=1.0, scale_max=1.0, scale_steps=1,
+        )
+        if res is not None:
+            _, _, conf = res
+            self.assertLessEqual(conf, 1.0)
+            self.assertGreaterEqual(conf, -1.0)
+
+    def test_textured_target_beats_flat_background(self):
+        """纹理目标（嵌入模板）应优先于纯色背景被选中，且置信度在合理范围。"""
+        tpl = load_template(os.path.join(config.NAV_DIR, "next_enabled.png"))
+        screen = np.full((400, 600, 3), 240, dtype=np.uint8)
+        screen = _embed_gray(screen, tpl.gray, 300, 200)
+        res = match_template(
+            screen, tpl, 0.7,
+            scale_min=1.0, scale_max=1.0, scale_steps=1,
+        )
+        self.assertIsNotNone(res)
+        x, y, conf = res
+        self.assertAlmostEqual(x, 300, delta=5)
+        self.assertAlmostEqual(y, 200, delta=5)
+        self.assertLessEqual(conf, 1.0)
+        self.assertGreaterEqual(conf, -1.0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
