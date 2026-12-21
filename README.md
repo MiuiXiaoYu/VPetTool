@@ -14,6 +14,7 @@ VPet 桌宠自动化脚本。把原「影刀（RPA）」版「桌宠文案」程
 | `take-medicine` | `吃药初始化` | 打开商店药品分类，服用已有药品（治疗生病） |
 | `buy-drugs` | `买药` | 打开商店药品分类，逐页购买 8 种药品 |
 | `work` | `文案` / `文案主流程` | 打开工作面板，选择「文案」并开始工作 |
+| `selftest` | — | 自检诊断（环境/资源/图像/进程/窗口/菜单，逐环定位故障） |
 
 8 种药品：维生素C含片、速效救心丸、健胃整肠丸、钙片、大力丸、布洛芬缓释胶囊、阿司匹林、666感冒灵颗粒。
 
@@ -63,6 +64,9 @@ python main.py take-medicine     :: 仅吃药
 python main.py buy-drugs         :: 仅买药
 python main.py work              :: 仅开始文案工作
 python main.py work --name 文案  :: 指定工作名称
+python main.py selftest          :: 自检诊断（只读，不点击）
+python main.py selftest --toolbar  :: + 右键唤出工具栏测试
+python main.py selftest --full     :: + 完整吃药链路测试
 ```
 
 **方式三：双击 `run.bat`**，按菜单选择功能。
@@ -113,22 +117,32 @@ VPetTool/
 │   ├── theme.py          # 主题系统（默认青竹，15 套换肤）
 │   ├── uia_client.py     # UIA 定位与点击封装
 │   ├── vision.py         # 图像识别（平台无关）
-│   └── screen.py         # 截屏 + 鼠标模拟
+│   ├── screen.py         # 截屏 + 鼠标模拟
+│   └── selftest.py       # 自检诊断（环境/资源/图像/进程/窗口/菜单）
 ├── resources/
 │   ├── drugs/            # 8 种药品图标（源自影刀图库）
 │   └── navigation/       # 商店翻页导航图标
 └── tests/
-    └── test_vision.py    # 图像识别单元测试（平台无关）
+    ├── test_vision.py    # 图像识别单元测试（平台无关）
+    └── test_uia_client.py # UIA 封装单元测试（mock 回归）
 ```
 
 ---
 
 ## 测试
 
-图像识别模块是平台无关的，可在任意系统验证：
+图像识别与 UIA 封装模块的平台无关部分，可在任意系统验证：
 
 ```bash
 python -m unittest discover -s tests -v
+```
+
+在 **Windows 实机**上做端到端诊断（逐步定位是哪一环出问题）：
+
+```bat
+python main.py selftest          :: 只读自检（环境/资源/图像/进程/窗口/菜单）
+python main.py selftest --toolbar :: + 右键唤出工具栏
+python main.py selftest --full    :: + 完整吃药链路
 ```
 
 ---

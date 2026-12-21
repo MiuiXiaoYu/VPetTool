@@ -8,6 +8,9 @@ VPetTool 命令行入口。
     python main.py buy-drugs         # 仅买药
     python main.py work              # 仅开始文案工作
     python main.py work --name 文案  # 指定工作名称
+    python main.py selftest          # 自检诊断（只读：环境/资源/图像/进程/窗口/菜单）
+    python main.py selftest --toolbar  # + 右键唤出工具栏测试
+    python main.py selftest --full     # + 完整吃药链路测试
 """
 import argparse
 import logging
@@ -70,6 +73,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_work = sub.add_parser("work", help="仅开始文案工作")
     p_work.add_argument("--name", default=None, help="工作名称（默认取 config.WORK_NAME）")
 
+    p_selftest = sub.add_parser("selftest", help="自检诊断（环境/资源/图像/进程/窗口/菜单）")
+    p_selftest.add_argument("--toolbar", action="store_true",
+                            help="额外测试右键唤出工具栏（会把 VPet 置前并右键桌宠）")
+    p_selftest.add_argument("--full", action="store_true",
+                            help="额外跑完整吃药链路（会打开并关闭药品商店）")
+
     parser.add_argument("-v", "--verbose", action="store_true", help="输出调试日志")
     return parser
 
@@ -86,6 +95,14 @@ def main(argv=None):
 
     _setup_logging(args.verbose)
     import config  # 先 import config：触发 cv2 屏蔽，避免 numpy 2.x + 旧 opencv 的 ABI 冲突
+
+    # selftest 独立于 Windows 环境检查：只读部分（环境/资源/图像识别）可在非 Windows 平台运行，
+    # UIA 相关部分在脚本内部按平台自动跳过。
+    if args.command == "selftest":
+        from vpet.selftest import run
+
+        sys.exit(run(toolbar=args.toolbar, full=args.full))
+
     _check_env()
 
     from vpet import app
